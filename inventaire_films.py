@@ -13,8 +13,16 @@ dans le PATH.
 
 Étapes suivantes : trouver_imdb_id.py, puis renommer_films.py.
 
-Exemple :
+Mise à jour : si le CSV existe déjà, --mettre-a-jour le met à niveau sans rien perdre de votre travail :
+    - les films que vous avez supprimés (ou qui ne sont plus dans le dossier) sont retirés du CSV ;
+    - les nouveaux fichiers sont ajoutés (seuls eux sont analysés avec ffprobe : c'est rapide) ;
+    - un fichier déplacé à la main (même nom, même taille) garde son IMDb ID et toutes ses colonnes ;
+    - tout le reste (IMDb ID, corrections manuelles, studio...) est conservé tel quel.
+Si le dossier est introuvable ou vide (disque débranché ?), rien n'est modifié.
+
+Exemples :
     python inventaire_films.py /chemin/vers/mes_films -o films.csv
+    python inventaire_films.py /chemin/vers/mes_films -o films.csv --mettre-a-jour
 """
 
 import argparse
@@ -23,9 +31,10 @@ import os
 import shutil
 import subprocess
 import sys
+from collections import defaultdict
 from pathlib import Path
 
-from commun import LANGUES_CONNUES, ecrire_csv, est_dossier_corbeille, est_video
+from commun import LANGUES_CONNUES, ecrire_csv, est_dossier_corbeille, est_video, lire_csv
 
 COLONNES = [
     "type", "dossier", "nom", "chemin_complet", "taille_mo",
@@ -120,11 +129,64 @@ def parser_arguments() -> argparse.Namespace:
         "-o", "--output", type=Path, default=Path("films.csv"),
         help="Fichier CSV de sortie (défaut : films.csv)",
     )
-    parseur.add_argument(
+    groupe = parseur.add_mutually_exclusive_group()
+    groupe.add_argument(
+        "--mettre-a-jour", action="store_true",
+        help="Met à jour le CSV existant : retire les fichiers disparus, ajoute les nouveaux, garde tout le reste",
+    )
+    groupe.add_argument(
         "--ecraser", action="store_true",
         help="Remplace le CSV de sortie s'il existe déjà (les colonnes IMDb déjà remplies seront perdues)",
     )
     return parseur.parse_args()
+
+
+def _taille(valeur) -> float | None:
+    """Taille en Mo arrondie (accepte le texte d'un CSV, avec virgule ou point décimal)."""
+    try:
+        return round(float(str(valeur).replace(",", ".")), 1)
+    except ValueError:
+        return None
+
+
+def fusionner_avec_ancien(chemins: list[Path], ancien_csv: Path) -> tuple[list[str], list[dict], list[Path], dict]:
+    """Met l'inventaire à niveau d'après l'ancien CSV.
+
+    Retourne (colonnes, lignes, chemins de fichiers NOUVEAUX à analyser, bilan). Les lignes des nouveaux
+    fichiers sont absentes : l'appelant les ajoute après analyse. Un fichier déplacé à la main (même nom,
+    même taille, un seul candidat) reprend toute sa ligne d'avant, IMDb ID compris.
+    """
+    colonnes_anciennes, lignes_anciennes = lire_csv(ancien_csv)
+    colonnes = colonnes_anciennes + [c for c in COLONNES if c not in colonnes_anciennes]
+    anciennes = {ligne["chemin_complet"]: ligne for ligne in lignes_anciennes}
+    presents = {str(chemin) for chemin in chemins}
+    disparus = {c: l for c, l in anciennes.items() if c not in presents}
+
+    par_signature = defaultdict(list)  # (nom, taille) -> chemins disparus
+    for chemin, ligne in disparus.items():
+        if ligne["type"] == "fichier":
+            par_signature[(ligne["nom"], _taille(ligne["taille_mo"]))].append(chemin)
+
+    gardees, nouveaux, deplaces = {}, [], 0
+    for chemin in chemins:
+        ancienne = anciennes.get(str(chemin))
+        if ancienne is not None:
+            gardees[str(chemin)] = {**dict.fromkeys(colonnes, ""), **ancienne, "dossier": str(chemin.parent)}
+            continue
+        signature = (chemin.name, _taille(chemin.stat().st_size / 1_048_576)) if chemin.is_file() else None
+        candidats = par_signature.get(signature, []) if signature else []
+        if len(candidats) == 1:  # un seul fichier disparu lui ressemble : c'est le même, déplacé
+            ligne = disparus.pop(candidats.pop())
+            gardees[str(chemin)] = {**dict.fromkeys(colonnes, ""), **ligne, "chemin_complet": str(chemin), "dossier": str(chemin.parent)}
+            deplaces += 1
+        else:
+            nouveaux.append(chemin)
+    bilan = {
+        "retires": [l for l in disparus.values() if l["type"] == "fichier"],
+        "deplaces": deplaces,
+        "inchanges": len(gardees) - deplaces,
+    }
+    return colonnes, gardees, nouveaux, bilan
 
 
 def main() -> None:
@@ -132,28 +194,51 @@ def main() -> None:
 
     if not args.dossier.is_dir():
         sys.exit(f"Erreur : '{args.dossier}' n'est pas un dossier valide.")
-    if shutil.which("ffprobe") is None:
-        sys.exit("Erreur : ffprobe est introuvable. Installez FFmpeg (voir l'en-tête du script).")
-    if args.output.exists() and not args.ecraser:
+    existe = args.output.exists()
+    if existe and not (args.ecraser or args.mettre_a_jour):
         sys.exit(
             f"Erreur : {args.output} existe déjà (il contient peut-être un travail IMDb en cours).\n"
-            "Choisissez un autre nom avec -o, ou ajoutez --ecraser pour le remplacer."
+            "Ajoutez --mettre-a-jour pour le mettre à niveau en gardant votre travail, "
+            "ou --ecraser pour le recréer de zéro."
         )
 
     chemins, corbeilles = lister_chemins(args.dossier)
+    if args.mettre_a_jour and existe and not chemins:
+        sys.exit(f"Erreur : aucun fichier trouvé dans '{args.dossier}' (disque débranché ?). Rien n'a été modifié.")
     print(f"{len(chemins)} éléments trouvés, analyse en cours...")
     if corbeilles:
         print(f"Corbeille ignorée : {corbeilles} dossier(s) ($RECYCLE.BIN, .Trash...) non scanné(s).")
 
-    lignes = []
-    pas = max(1, len(chemins) // 200)  # une ligne de progression tous les ~0,5 %
-    for numero, chemin in enumerate(chemins, 1):
-        lignes.append(construire_ligne(chemin))
-        if numero % pas == 0 or numero == len(chemins):
-            print(f"PROGRES {numero}/{len(chemins)}", flush=True)  # lu par l'interface graphique
+    mise_a_jour = args.mettre_a_jour and existe
+    gardees, a_analyser, bilan = {}, chemins, None
+    colonnes = COLONNES
+    if mise_a_jour:
+        colonnes, gardees, a_analyser, bilan = fusionner_avec_ancien(chemins, args.output)
+        print(f"{len(gardees)} déjà connus, {len(a_analyser)} nouveau(x) à analyser.")
+    if any(c.is_file() and est_video(c) for c in a_analyser) and shutil.which("ffprobe") is None:
+        sys.exit("Erreur : ffprobe est introuvable. Installez FFmpeg (voir l'en-tête du script).")
 
-    ecrire_csv(args.output, COLONNES, lignes)
-    print(f"Terminé : {args.output}")
+    nouvelles = {}
+    pas = max(1, len(a_analyser) // 200)  # une ligne de progression tous les ~0,5 %
+    for numero, chemin in enumerate(a_analyser, 1):
+        nouvelles[str(chemin)] = {**dict.fromkeys(colonnes, ""), **construire_ligne(chemin)}
+        if numero % pas == 0 or numero == len(a_analyser):
+            print(f"PROGRES {numero}/{len(a_analyser)}", flush=True)  # lu par l'interface graphique
+
+    # Même ordre que l'exploration du dossier, anciennes et nouvelles lignes mélangées.
+    lignes = [gardees.get(str(c)) or nouvelles[str(c)] for c in chemins]
+    ecrire_csv(args.output, colonnes, lignes)
+
+    if bilan:
+        print(f"\nInventaire mis à jour : {args.output}")
+        print(f"  - {len(nouvelles)} élément(s) ajouté(s), {bilan['deplaces']} fichier(s) déplacé(s) retrouvé(s), {bilan['inchanges']} inchangé(s)")
+        print(f"  - {len(bilan['retires'])} fichier(s) retiré(s) de l'inventaire (supprimés ou introuvables)")
+        for ligne in bilan["retires"][:30]:
+            print(f"      - {ligne['nom']}")
+        if len(bilan["retires"]) > 30:
+            print(f"      ... et {len(bilan['retires']) - 30} autre(s)")
+    else:
+        print(f"Terminé : {args.output}")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,4 @@
-"""Éléments partagés par les scripts : inventaire_films.py, trouver_imdb_id.py, renommer_films.py,
-gerer_doublons.py et classer_hallmark.py.
+"""Éléments partagés par tous les scripts (inventaire, IMDb, renommage, doublons, classement).
 
 Ce fichier n'est pas à lancer : il doit simplement rester dans le même dossier
 que les scripts.
@@ -127,7 +126,8 @@ LIGATURES = str.maketrans({
 def normaliser(titre: str) -> str:
     """Minuscules, sans accents ni ponctuation : sert à comparer deux textes."""
     sans_accents = unicodedata.normalize("NFKD", titre.translate(LIGATURES)).encode("ascii", "ignore").decode()
-    return " ".join(re.sub(r"[^a-z0-9]+", " ", sans_accents.lower()).split())
+    minuscules = sans_accents.lower().replace("&", " and ")
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", minuscules).split())
 
 
 def statut_utilisable(statut: str) -> bool:
@@ -223,6 +223,24 @@ def trouver_doublons(lignes: list[dict]) -> dict[tuple[str, str], list[dict]]:
         if imdb_id:
             groupes[(imdb_id, film.get("episode", ""))].append(film)
     return {cle: films for cle, films in groupes.items() if len(films) >= 2}
+
+
+def ajouter_colonnes(colonnes: list[str], lignes: list[dict], noms: list[str]) -> list[str]:
+    """Ajoute (vides) les colonnes manquantes à un CSV lu en mémoire. Retourne celles qui viennent d'être créées."""
+    nouvelles = [nom for nom in noms if nom not in colonnes]
+    for nom in nouvelles:
+        colonnes.append(nom)
+        for ligne in lignes:
+            ligne[nom] = ""
+    return nouvelles
+
+
+def est_film_a_traiter(ligne: dict) -> bool:
+    """Ligne d'inventaire qui est un fichier vidéo hors corbeille (les seules que les étapes traitent)."""
+    return (
+        ligne.get("type") == "fichier" and est_video(Path(ligne.get("nom", "")))
+        and not dans_corbeille(ligne.get("chemin_complet", ""))
+    )
 
 
 def lire_tsv(chemin: Path):

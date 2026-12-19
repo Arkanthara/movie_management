@@ -26,7 +26,7 @@ Cela se fait en trois temps :
      Les fichiers supprimés sont retirés de l'inventaire, et les dossiers de tri vides
      sont supprimés.
 
-Tant qu'un film est en cours de tri, renommer_films.py et classer_hallmark.py le laissent
+Tant qu'un film est en cours de tri, renommer_films.py et classer.py le laissent
 tranquille.
 
 Par sécurité, chaque commande ne fait qu'un APERÇU par défaut : rien n'est déplacé tant

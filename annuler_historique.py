@@ -3,7 +3,7 @@
 
 Historiques compris :
     historique_renommage_<date>.csv   (renommer_films.py)
-    historique_classement_<date>.csv  (classer_hallmark.py)
+    historique_classement_<date>.csv  (classer.py)
     historique_doublons_<date>.csv    (gerer_doublons.py remettre : les fichiers « remis » retournent
                                        dans _Doublons ; ceux « supprimés » ne peuvent pas revenir)
     doublons_a_trier.csv              (gerer_doublons.py rassembler : les fichiers retournent à leur

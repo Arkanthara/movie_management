@@ -1,27 +1,21 @@
 {
   "biblio": "C:\\Users\\Dimitri\\Videos",
   "csv": "C:\\Users\\Dimitri\\Documents\\Github\\movie_management\\films.csv",
-  "imdb": "C:\\Users\\Dimitri\\Documents\\Movies Managment\\final_3\\imdb",
+  "imdb": "C:\\Users\\Dimitri\\Documents\\Github\\movie_management\\imdb",
   "hallmark": "",
-  "hallmark_brut": "",
+  "destination": "",
   "secours": false,
   "reessayer": false,
   "studio": true,
   "sans_renommage": false,
-  "dest_hallmark": "",
-  "non_hallmark": "",
   "dossiers_vides": false,
-  "dest_studios": "",
-  "series_programmation": [],
   "taille_petite_serie": 5,
   "statuts": {
     "inventaire": "ok",
     "imdb": "ok",
-    "renommer": "ok",
-    "doublons": "ok",
-    "prepa": "idle",
-    "hallmark": "idle",
-    "studios": "idle",
+    "renommer": "apercu",
+    "doublons": "apercu",
+    "classer": "apercu",
     "annuler": "idle"
   }
 }

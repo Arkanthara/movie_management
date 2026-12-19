@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Interface graphique (thème pastel sombre : Catppuccin Macchiato, tons rose et violet) pour la chaîne de scripts de gestion de films.
+"""Interface graphique (thème pastel sombre) pour la chaîne de scripts de gestion de films.
 
 Lancement :
     python lancer_gui.py          (Windows : double-clic sur Lancer_GUI.bat)
 
-Ce fichier doit rester dans le même dossier que les autres scripts. Rien à installer :
-tkinter est fourni avec Python. Chaque étape lance le script correspondant en tâche de
-fond ; la sortie s'affiche dans la console de la fenêtre, avec une barre de progression.
+Ce fichier doit rester dans le même dossier que les autres scripts. Rien à installer : tkinter est fourni
+avec Python. Chaque étape lance le script correspondant en tâche de fond ; la sortie s'affiche dans la
+console de la fenêtre, avec une barre de progression. Les fenêtres de choix (studios, catégories, films
+ambigus...) sont dans gui_dialogues.py, les widgets dans gui_widgets.py.
 
-Les réglages (dossiers, fichiers, options) sont mémorisés dans gui_reglages.json.
+Les réglages de l'interface sont mémorisés dans gui_reglages.json ; ceux du classement (studios, catégories...)
+dans classement.json, à côté du CSV d'inventaire (modifiable à la main, voir classement.py).
 """
 
 import json
@@ -20,7 +22,6 @@ import subprocess
 import sys
 import threading
 import time
-from collections import Counter
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -29,237 +30,35 @@ from tkinter import font as tkfont
 DOSSIER_SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(DOSSIER_SCRIPTS))
 try:
-    from commun import dans_corbeille, est_video, extraire_imdb_id, lire_csv, normaliser, statut_utilisable, trouver_doublons
-except ImportError:
-    print("Erreur : commun.py est introuvable. Placez lancer_gui.py dans le dossier des scripts.")
+    from classement import (
+        NOM_CHOIX, NOM_CONFIG, ConfigInvalide, Regles, charger_choix, charger_config, charger_hallmark, planifier,
+        sauver_choix, sauver_config, statistiques,
+    )
+    from commun import est_film_a_traiter, extraire_imdb_id, lire_csv, normaliser, statut_utilisable, trouver_doublons
+    from gui_dialogues import DialogueAmbigus, DialogueCategories, DialogueSeries, DialogueStudios
+    from gui_widgets import (
+        BarreProgression, BoutonNeon, C, CaseNeon, ChampChemin, ChampSaisie, ChoixNeon, melange, ouvrir_dans_systeme, python_exe,
+    )
+    from imdb_donnees import FICHIERS as DATASETS_IMDB
+    from imdb_donnees import etat_fichiers
+except ImportError as erreur:
+    print(f"Erreur : fichier du programme introuvable ({erreur}). Gardez tous les scripts dans le même dossier.")
     raise SystemExit(1)
 
 FICHIER_REGLAGES = DOSSIER_SCRIPTS / "gui_reglages.json"
 DOSSIER_DOUBLONS = "_Doublons"
-
-# --------------------------------------------------------------------------
-# Palette néon
-# --------------------------------------------------------------------------
-C = {  # Catppuccin Macchiato : fonds profonds, accents mauve et rose
-    "fond": "#1e2030", "panneau": "#24273a", "panneau2": "#363a4f", "ligne": "#494d64",
-    "texte": "#cad3f5", "discret": "#939ab7", "console": "#181926",
-    "mauve": "#c6a0f6", "rose": "#f5bde6", "vert": "#a6da95", "ambre": "#eed49f", "rouge": "#ed8796", "lavande": "#b7bdf8",
-}
-
-
-def _rgb(couleur: str) -> tuple[int, int, int]:
-    return int(couleur[1:3], 16), int(couleur[3:5], 16), int(couleur[5:7], 16)
-
-
-def melange(c1: str, c2: str, t: float) -> str:
-    """Couleur intermédiaire entre c1 (t=0) et c2 (t=1)."""
-    a, b = _rgb(c1), _rgb(c2)
-    return "#%02x%02x%02x" % tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
-
-
-def python_exe() -> str:
-    """Interpréteur à utiliser pour les scripts (python.exe, jamais pythonw.exe qui n'a pas de sortie)."""
-    exe = Path(sys.executable)
-    if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").exists():
-        return str(exe.with_name("python.exe"))
-    return str(exe)
-
-
-def ouvrir_dans_systeme(chemin: Path) -> None:
-    try:
-        if sys.platform.startswith("win"):
-            os.startfile(str(chemin))  # noqa: S606
-        elif sys.platform == "darwin":
-            subprocess.Popen(["open", str(chemin)])
-        else:
-            subprocess.Popen(["xdg-open", str(chemin)])
-    except Exception as erreur:  # noqa: BLE001
-        messagebox.showerror("Ouverture impossible", f"{chemin}\n\n{erreur}")
-
-
-# --------------------------------------------------------------------------
-# Widgets maison
-# --------------------------------------------------------------------------
-
-class BoutonNeon(tk.Label):
-    def __init__(self, parent, texte, commande, couleur, fond=None, police=None):
-        self.fond = fond or C["panneau"]
-        super().__init__(
-            parent, text=texte, bg=self.fond, fg=couleur, font=police, padx=14, pady=6, cursor="hand2",
-            highlightthickness=1, highlightbackground=couleur, highlightcolor=couleur, bd=0,
-        )
-        self.couleur, self.commande, self.actif = couleur, commande, True
-        self.bind("<Enter>", lambda _e: self._survol(True))
-        self.bind("<Leave>", lambda _e: self._survol(False))
-        self.bind("<ButtonRelease-1>", self._clic)
-
-    def _survol(self, oui: bool) -> None:
-        if self.actif:
-            self.config(bg=melange(self.fond, self.couleur, 0.28 if oui else 0.0))
-
-    def _clic(self, evenement) -> None:
-        if self.actif and 0 <= evenement.x < self.winfo_width() and 0 <= evenement.y < self.winfo_height():
-            self.commande()
-
-    def activer(self, etat: bool) -> None:
-        self.actif = etat
-        gris = melange(self.fond, self.couleur, 0.3)
-        self.config(
-            fg=self.couleur if etat else gris, highlightbackground=self.couleur if etat else gris,
-            bg=self.fond, cursor="hand2" if etat else "arrow",
-        )
-
-
-class CaseNeon(tk.Frame):
-    """Case à cocher dessinée (même rendu sous Windows, macOS et Linux)."""
-
-    def __init__(self, parent, texte, variable: tk.BooleanVar, police, aide="", fond=None):
-        fond = fond or C["panneau"]
-        super().__init__(parent, bg=fond)
-        self.var = variable
-        self.boite = tk.Canvas(self, width=18, height=18, bg=fond, highlightthickness=0, cursor="hand2")
-        self.boite.grid(row=0, column=0, sticky="n", padx=(0, 8), pady=2)
-        zone = tk.Frame(self, bg=fond)
-        zone.grid(row=0, column=1, sticky="w")
-        self.titre = tk.Label(zone, text=texte, bg=fond, fg=C["texte"], font=police, cursor="hand2", anchor="w")
-        self.titre.pack(anchor="w")
-        if aide:
-            tk.Label(zone, text=aide, bg=fond, fg=C["discret"], font=police, justify="left", anchor="w",
-                     wraplength=620).pack(anchor="w")
-        for widget in (self.boite, self.titre):
-            widget.bind("<Button-1>", lambda _e: self.var.set(not self.var.get()))
-        self.var.trace_add("write", lambda *_: self._dessiner())
-        self._dessiner()
-
-    def _dessiner(self) -> None:
-        self.boite.delete("all")
-        on = self.var.get()
-        self.boite.create_rectangle(2, 2, 16, 16, outline=C["mauve"] if on else C["discret"], width=1)
-        if on:
-            self.boite.create_rectangle(5, 5, 13, 13, fill=C["mauve"], outline="")
-
-
-class ChampChemin(tk.Frame):
-    """Libellé + champ de saisie + bouton « … » pour parcourir."""
-
-    def __init__(self, parent, libelle, variable: tk.StringVar, mode, police, titre_dialogue="", aide=""):
-        super().__init__(parent, bg=C["panneau"])
-        self.var, self.mode, self.titre_dialogue = variable, mode, titre_dialogue or libelle
-        tk.Label(self, text=libelle, bg=C["panneau"], fg=C["discret"], font=police, width=24, anchor="w").grid(row=0, column=0)
-        entree = tk.Entry(
-            self, textvariable=variable, bg=C["panneau2"], fg=C["texte"], insertbackground=C["mauve"], relief="flat",
-            font=police, highlightthickness=1, highlightbackground=C["ligne"], highlightcolor=C["mauve"],
-        )
-        entree.grid(row=0, column=1, sticky="ew", ipady=3)
-        parcourir = BoutonNeon(self, "…", self._parcourir, C["mauve"], police=police)
-        parcourir.config(padx=8, pady=1)
-        parcourir.grid(row=0, column=2, padx=(6, 0))
-        if aide:
-            tk.Label(self, text=aide, bg=C["panneau"], fg=C["discret"], font=police, anchor="w").grid(row=1, column=1, sticky="w")
-        self.columnconfigure(1, weight=1)
-
-    def _parcourir(self) -> None:
-        actuel = self.var.get().strip()
-        depart = Path(actuel) if actuel else DOSSIER_SCRIPTS
-        dossier_depart = str(depart if depart.is_dir() else depart.parent if depart.parent.is_dir() else DOSSIER_SCRIPTS)
-        csv_types = [("Fichiers CSV", "*.csv"), ("Tous les fichiers", "*.*")]
-        if self.mode == "dossier":
-            choix = filedialog.askdirectory(title=self.titre_dialogue, initialdir=dossier_depart)
-        elif self.mode == "csv_sortie":
-            choix = filedialog.asksaveasfilename(
-                title=self.titre_dialogue, initialdir=dossier_depart, defaultextension=".csv",
-                filetypes=csv_types, confirmoverwrite=False,
-            )
-        else:
-            choix = filedialog.askopenfilename(title=self.titre_dialogue, initialdir=dossier_depart, filetypes=csv_types)
-        if choix:
-            self.var.set(str(Path(choix)))
-
-
-class BarreProgression(tk.Canvas):
-    """Barre segmentée dégradé cyan -> magenta. Modes : repos, déterminé, indéterminé, par phases, fini."""
-
-    def __init__(self, parent, hauteur=24):
-        super().__init__(parent, height=hauteur, bg=C["console"], highlightthickness=1, highlightbackground=C["ligne"], bd=0)
-        self.mode, self.frac, self.largeur_phase, self.t = "repos", 0.0, 0.2, 0.0
-        self.bind("<Configure>", lambda _e: self.dessiner())
-        self._animer()
-
-    def repos(self) -> None:
-        self.mode, self.frac = "repos", 0.0
-        self.dessiner()
-
-    def determine(self, fraction: float) -> None:
-        self.mode, self.frac = "det", max(0.0, min(1.0, fraction))
-        self.dessiner()
-
-    def indetermine(self) -> None:
-        self.mode = "indet"
-
-    def phase(self, fraction: float, largeur: float) -> None:
-        self.mode, self.frac, self.largeur_phase = "phase", max(0.0, min(1.0, fraction)), largeur
-
-    def fini(self, ok: bool) -> None:
-        self.mode, self.frac = ("fini" if ok else "erreur"), 1.0
-        self.dessiner()
-
-    def _animer(self) -> None:
-        self.t = (self.t + 0.02) % 1.0
-        if self.mode in ("indet", "phase"):
-            self.dessiner()
-        self.after(40, self._animer)
-
-    def _segments(self, x0, x1, largeur, couleur) -> None:
-        haut, bas = 4, self.winfo_height() - 4
-        x = x0
-        while x < x1:
-            self.create_rectangle(x, haut, min(x + 5, x1), bas, fill=couleur(x / largeur), outline="")
-            x += 7
-
-    def dessiner(self) -> None:
-        self.delete("all")
-        largeur = self.winfo_width()
-        if largeur < 20:
-            return
-        degrade = lambda t: melange(C["mauve"], C["rose"], t)  # noqa: E731
-        bord = None
-        if self.mode in ("det", "fini"):
-            bord = largeur * self.frac
-            self._segments(0, bord, largeur, degrade)
-        elif self.mode == "erreur":
-            self._segments(0, largeur, largeur, lambda _t: C["rouge"])
-        elif self.mode == "indet":
-            bloc = largeur * 0.22
-            debut = self.t * (largeur + bloc) - bloc
-            self._segments(max(0, debut), min(largeur, debut + bloc), largeur, degrade)
-        elif self.mode == "phase":
-            bord = largeur * self.frac
-            self._segments(0, bord, largeur, degrade)
-            zone = largeur * self.largeur_phase
-            bloc = zone * 0.35
-            debut = bord + self.t * (zone - bloc + bloc) - 0
-            self._segments(max(bord, debut), min(bord + zone, debut + bloc), largeur, degrade)
-        if bord and 0 < bord < largeur:  # point lumineux en bout de barre
-            self.create_line(bord, 2, bord, self.winfo_height() - 2, fill=melange(C["mauve"], "#ffffff", 0.7), width=2)
-
-
-# --------------------------------------------------------------------------
-# Application
-# --------------------------------------------------------------------------
+AGE_MAX_DATASETS = 30  # jours : au-delà, le bouton « Télécharger » remet les datasets IMDb à jour
 
 ETAPES = [
-    ("inventaire", "1", "Inventaire", "Lister les fichiers et leurs langues"),
+    ("inventaire", "1", "Inventaire", "Lister ou mettre à jour les fichiers"),
     ("imdb", "2", "IMDb ID", "Identifier chaque film"),
     ("renommer", "3", "Renommer", "Appliquer le nom standard"),
     ("doublons", "4", "Doublons", "Trier les copies en trop"),
-    ("prepa", "5a", "Hallmark : préparation", "Ajouter l'imdb_id (une fois)"),
-    ("hallmark", "5b", "Hallmark : classement", "Ranger par programmation / série"),
-    ("studios", "6", "Classer par studio", "Studio / Movies / Catégorie"),
+    ("classer", "5", "Classer", "Par studio, par genre ou Hallmark"),
     ("annuler", "↩", "Revenir en arrière", "Annuler une opération"),
 ]
-MOTIFS_HISTORIQUE = [
-    ("historique_renommage_*.csv", "Renommage"), ("historique_classement_studios_*.csv", "Classement par studio"),
-    ("historique_classement_*.csv", "Classement Hallmark"),
+MOTIFS_HISTORIQUE = [  # le premier motif qui reconnaît un fichier l'emporte
+    ("historique_renommage_*.csv", "Renommage"), ("historique_classement_*.csv", "Classement"),
     ("historique_doublons_*.csv", "Remise des doublons"), ("historique_annulation_*.csv", "Annulation"),
     ("doublons_a_trier.csv", "Rassemblement doublons"),
 ]
@@ -271,7 +70,7 @@ class Application:
         self.racine = racine
         racine.title("Ciné-Console : bibliothèque de films")
         racine.configure(bg=C["fond"])
-        racine.geometry("1240x920")
+        racine.geometry("1240x940")
         racine.minsize(1020, 700)
         try:  # netteté sur les écrans Windows haute densité
             import ctypes
@@ -289,29 +88,38 @@ class Application:
         self.f_logo = tkfont.Font(family=ui, size=22, weight="bold")
         self.f_mono = tkfont.Font(family=mono, size=10)
 
+        # Réglages de l'interface (dossiers, options).
         reglages = self._charger_reglages()
         self.v_biblio = tk.StringVar(value=reglages.get("biblio", ""))
         self.v_csv = tk.StringVar(value=reglages.get("csv", str(DOSSIER_SCRIPTS / "films.csv")))
         self.v_imdb = tk.StringVar(value=reglages.get("imdb", str(DOSSIER_SCRIPTS / "imdb")))
         self.v_hallmark = tk.StringVar(value=reglages.get("hallmark", ""))
-        self.v_hallmark_brut = tk.StringVar(value=reglages.get("hallmark_brut", ""))
+        self.v_destination = tk.StringVar(value=reglages.get("destination", ""))
         self.v_secours = tk.BooleanVar(value=reglages.get("secours", False))
         self.v_reessayer = tk.BooleanVar(value=reglages.get("reessayer", False))
         self.v_studio = tk.BooleanVar(value=reglages.get("studio", True))
         self.v_sans_renommage = tk.BooleanVar(value=reglages.get("sans_renommage", False))
-        self.v_dest_hallmark = tk.StringVar(value=reglages.get("dest_hallmark", ""))
-        self.v_non_hallmark = tk.StringVar(value=reglages.get("non_hallmark", ""))
         self.v_dossiers_vides = tk.BooleanVar(value=reglages.get("dossiers_vides", False))
-        self.v_dest_studios = tk.StringVar(value=reglages.get("dest_studios", ""))
-        self.historiques: list[Path] = []
-        self.series_programmation: list[str] = list(reglages.get("series_programmation", []))
         self.taille_petite_serie = int(reglages.get("taille_petite_serie", 5))
         self.statuts = {cle: reglages.get("statuts", {}).get(cle, "idle") for cle, *_ in ETAPES}
+        self.historiques: list[Path] = []
 
+        # Réglages du classement : le dictionnaire `classement` est le contenu de classement.json.
+        self.classement: dict = {}
+        self.classement_modifiable = True   # False si classement.json est illisible : on ne l'écrase pas
+        self.liaisons: list[tuple[tk.Variable, tuple]] = []
+        self.v_mode = tk.StringVar()
+        self.v_par_studio, self.v_par_genre, self.v_hm_a_part = tk.BooleanVar(), tk.BooleanVar(), tk.BooleanVar()
+        self.v_hm_dossier, self.v_non_hallmark = tk.StringVar(), tk.StringVar()
+        self._chargement = False
+
+        # Exécution d'un script en arrière-plan.
         self.file: queue.Queue = queue.Queue()
         self.processus: subprocess.Popen | None = None
         self.interrompu = False
         self.etape_en_cours = ""
+        self.rail_en_cours = True
+        self.est_apercu = False
         self.debut = 0.0
         self.apercus: set[str] = set()
         self.suivi = None  # fonction qui lit les lignes pour faire avancer la barre
@@ -324,13 +132,16 @@ class Application:
         self._construire_entete()
         self._construire_reglages()
         self._construire_corps()
+        self.charger_classement()
+        self.v_csv.trace_add("write", lambda *_: self.racine.after(400, self._csv_modifie))
         self.choisir_etape("inventaire")
         self.rafraichir_stats()
+        self.rafraichir_etat_imdb()
         self._pomper()
         self._pulser(True)
         racine.protocol("WM_DELETE_WINDOW", self._quitter)
 
-    # ---------------------------------------------------------------- réglages
+    # ---------------------------------------------------------------- réglages de l'interface
     def _charger_reglages(self) -> dict:
         try:
             return json.loads(FICHIER_REGLAGES.read_text(encoding="utf-8"))
@@ -339,13 +150,10 @@ class Application:
 
     def _sauver_reglages(self) -> None:
         donnees = {
-            "biblio": self.v_biblio.get(), "csv": self.v_csv.get(), "imdb": self.v_imdb.get(),
-            "hallmark": self.v_hallmark.get(), "hallmark_brut": self.v_hallmark_brut.get(),
-            "secours": self.v_secours.get(), "reessayer": self.v_reessayer.get(), "studio": self.v_studio.get(),
-            "sans_renommage": self.v_sans_renommage.get(), "dest_hallmark": self.v_dest_hallmark.get(),
-            "non_hallmark": self.v_non_hallmark.get(), "dossiers_vides": self.v_dossiers_vides.get(),
-            "dest_studios": self.v_dest_studios.get(),
-            "series_programmation": self.series_programmation, "taille_petite_serie": self.taille_petite_serie,
+            "biblio": self.v_biblio.get(), "csv": self.v_csv.get(), "imdb": self.v_imdb.get(), "hallmark": self.v_hallmark.get(),
+            "destination": self.v_destination.get(), "secours": self.v_secours.get(), "reessayer": self.v_reessayer.get(),
+            "studio": self.v_studio.get(), "sans_renommage": self.v_sans_renommage.get(), "dossiers_vides": self.v_dossiers_vides.get(),
+            "taille_petite_serie": self.taille_petite_serie,
             "statuts": {cle: ("idle" if s in ("encours", "erreur") else s) for cle, s in self.statuts.items()},
         }
         try:
@@ -380,7 +188,7 @@ class Application:
         zone.create_text(18, 23, text="CINÉ-CONSOLE", anchor="w", font=self.f_logo, fill=C["rose"])
         zone.create_text(
             290, 30, anchor="w", font=self.f_ui, fill=C["discret"],
-            text="inventaire  >  IMDb  >  renommage  >  doublons  >  Hallmark",
+            text="inventaire  >  IMDb  >  renommage  >  doublons  >  classement",
         )
         self.ligne_neon = zone
 
@@ -402,13 +210,14 @@ class Application:
             ("Dossier des films", self.v_biblio, "dossier"),
             ("CSV d'inventaire", self.v_csv, "csv_sortie"),
             ("Dossier des datasets IMDb", self.v_imdb, "dossier"),
-            ("CSV Hallmark (imdb_id)", self.v_hallmark, "fichier"),
         ]
         for i, (libelle, variable, mode) in enumerate(champs):
             champ = ChampChemin(interieur, libelle, variable, mode, self.f_ui)
             champ.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0, 14) if i % 2 == 0 else 0, pady=3)
-            if variable is self.v_csv:
-                variable.trace_add("write", lambda *_: self.racine.after(400, self.rafraichir_stats))
+            if variable is self.v_imdb:
+                variable.trace_add("write", lambda *_: self.racine.after(400, self.rafraichir_etat_imdb))
+
+
 
     def _construire_corps(self) -> None:
         corps = tk.Frame(self.racine, bg=C["fond"])
@@ -432,7 +241,7 @@ class Application:
             tk.Label(ligne, text="●", fg=C[couleur], bg=C["panneau"], font=self.f_ui).pack(side="left")
             tk.Label(ligne, text=" " + texte, fg=C["discret"], bg=C["panneau"], font=self.f_ui).pack(side="left")
 
-        # Colonne de droite.
+        # Colonne de droite : tuiles, panneau de l'étape, progression, console.
         droite = tk.Frame(corps, bg=C["fond"])
         droite.grid(row=0, column=1, sticky="nsew")
         droite.columnconfigure(0, weight=1)
@@ -463,8 +272,7 @@ class Application:
         self.descriptions: list[tk.Label] = []
         constructeurs = {
             "inventaire": self._panneau_inventaire, "imdb": self._panneau_imdb, "renommer": self._panneau_renommer,
-            "doublons": self._panneau_doublons, "prepa": self._panneau_prepa, "hallmark": self._panneau_hallmark,
-            "studios": self._panneau_studios, "annuler": self._panneau_annuler,
+            "doublons": self._panneau_doublons, "classer": self._panneau_classer, "annuler": self._panneau_annuler,
         }
         for cle, *_ in ETAPES:
             cadre = tk.Frame(self.zone_panneau, bg=C["panneau"])
@@ -526,6 +334,8 @@ class Application:
             widget.bind("<Button-1>", lambda _e, c=cle: self.choisir_etape(c))
         self.items_rail[cle] = {"widgets": widgets, "barre": barre, "point": point}
 
+
+
     # ---------------------------------------------------------------- panneaux d'étapes
     def _entete_panneau(self, cadre, titre, texte) -> None:
         tk.Label(cadre, text=titre, bg=C["panneau"], fg=C["mauve"], font=self.f_titre, anchor="w").pack(anchor="w")
@@ -533,7 +343,8 @@ class Application:
         description.pack(anchor="w", pady=(2, 8))
         self.descriptions.append(description)
 
-    def _rangee_boutons(self, cadre, boutons, titre="") -> None:
+    def _rangee_boutons(self, cadre, boutons, titre="", verrouillables=True) -> tk.Frame:
+        """Une rangée de boutons (texte, couleur, commande). Ceux des actions sont grisés pendant qu'un script tourne."""
         if titre:
             tk.Label(cadre, text=titre, bg=C["panneau"], fg=C["texte"], font=self.f_gras).pack(anchor="w", pady=(8, 3))
         rangee = tk.Frame(cadre, bg=C["panneau"])
@@ -541,38 +352,53 @@ class Application:
         for texte, couleur, commande in boutons:
             bouton = BoutonNeon(rangee, texte, commande, couleur, police=self.f_gras)
             bouton.pack(side="left", padx=(0, 10))
-            self.boutons_actions.append(bouton)
+            if verrouillables:
+                self.boutons_actions.append(bouton)
+        return rangee
+
+    def _case(self, cadre, texte, variable, aide="") -> CaseNeon:
+        case = CaseNeon(cadre, texte, variable, self.f_ui, aide)
+        case.pack(anchor="w", pady=(0, 4))
+        return case
 
     def _panneau_inventaire(self, cadre) -> None:
         self._entete_panneau(
             cadre, "1 · Inventaire",
-            "Parcourt le dossier des films (sous-dossiers compris) et note, pour chaque vidéo, les langues audio et les "
-            "sous-titres intégrés (via ffprobe). Crée le CSV d'inventaire utilisé par toutes les autres étapes. "
-            "La barre de progression avance fichier par fichier.",
+            "Parcourt le dossier des films (sous-dossiers compris) et note, pour chaque vidéo, les langues audio et les sous-titres "
+            "intégrés (via ffprobe). Si le CSV existe déjà, il est MIS À JOUR sans rien perdre de votre travail : les films que vous avez "
+            "supprimés sont retirés, les nouveaux sont ajoutés (seuls eux sont analysés), un film déplacé à la main garde son IMDb ID.",
         )
-        self._rangee_boutons(cadre, [("LANCER L'INVENTAIRE", C["mauve"], self.act_inventaire)])
+        self._rangee_boutons(cadre, [
+            ("LANCER / METTRE À JOUR L'INVENTAIRE", C["mauve"], self.act_inventaire),
+            ("TOUT RECRÉER DE ZÉRO…", C["discret"], lambda: self.act_inventaire(recreer=True)),
+        ])
 
     def _panneau_imdb(self, cadre) -> None:
         self._entete_panneau(
             cadre, "2 · Trouver les IMDb ID",
-            "Associe chaque film à son IMDb ID, ses titres français et anglais et son année. Les cas douteux sont marqués "
-            "« à vérifier » : ouvrez le CSV, corrigez imdb_id (ou écrivez « ok » dans statut_imdb), enregistrez, fermez Excel "
-            "puis relancez cette étape. La lecture de title.akas prend plusieurs minutes : c'est normal.",
+            "Associe chaque film à son IMDb ID, ses titres français et anglais, son année, ses genres, sa note et son studio. Les cas "
+            "douteux sont marqués « à vérifier » : ouvrez le CSV, corrigez imdb_id (ou écrivez « ok » dans statut_imdb), enregistrez, fermez "
+            "Excel puis relancez cette étape. La lecture de title.akas prend plusieurs minutes : c'est normal.",
         )
-        CaseNeon(
-            cadre, "Recherche de secours : chercher le titre à l'intérieur du nom de fichier", self.v_secours, self.f_ui,
-            "Décochée = plus rapide. Cochée, les films introuvables en recherche stricte sont testés avec toutes les suites de mots "
-            "de leur nom (ex. « Inception_blabla_h34.mp4 »). Les propositions restent toujours « à vérifier ».",
-        ).pack(anchor="w", pady=(0, 4))
-        CaseNeon(
-            cadre, "Retenter les films « à vérifier » que je n'ai pas touchés", self.v_reessayer, self.f_ui,
-            "Option --reessayer : à utiliser après avoir corrigé un nom de fichier ou changé la recherche de secours.",
-        ).pack(anchor="w", pady=(0, 4))
-        CaseNeon(
-            cadre, "Chercher le studio de production (Wikidata, nécessite Internet)", self.v_studio, self.f_ui,
-            "Les genres sont toujours ajoutés (en local). Le studio (Disney, DreamWorks...) est demandé à Wikidata une seule fois "
-            "par film puis gardé dans cache_studios.json. Pour en saisir un à la main : fichier studios_locaux.csv (imdb_id;studio).",
-        ).pack(anchor="w", pady=(0, 4))
+        ligne = tk.Frame(cadre, bg=C["panneau"])
+        ligne.pack(anchor="w", pady=(0, 8))
+        tk.Label(ligne, text="Datasets IMDb :", bg=C["panneau"], fg=C["texte"], font=self.f_gras).pack(side="left")
+        self.l_datasets = tk.Label(ligne, text="", bg=C["panneau"], fg=C["discret"], font=self.f_ui)
+        self.l_datasets.pack(side="left", padx=10)
+        bouton = BoutonNeon(ligne, "TÉLÉCHARGER / METTRE À JOUR", self.act_telecharger, C["vert"], police=self.f_gras)
+        bouton.pack(side="left")
+        self.boutons_actions.append(bouton)
+        self._case(
+            cadre, "Recherche de secours : chercher le titre à l'intérieur du nom de fichier", self.v_secours,
+            "Décochée = plus rapide. Cochée, les films introuvables en recherche stricte sont testés avec toutes les suites de mots de leur nom. "
+            "Les propositions restent toujours « à vérifier ».",
+        )
+        self._case(cadre, "Retenter les films « à vérifier » que je n'ai pas touchés", self.v_reessayer,
+                   "À utiliser après avoir corrigé un nom de fichier ou changé la recherche de secours.")
+        self._case(
+            cadre, "Chercher le studio de production (Wikidata, nécessite Internet)", self.v_studio,
+            "Demandé une seule fois par film puis gardé dans cache_studios.json. Pour en saisir un à la main : studios_locaux.csv (imdb_id;studio).",
+        )
         self._rangee_boutons(cadre, [
             ("LANCER LA RECHERCHE", C["mauve"], self.act_imdb),
             ("OUVRIR LE CSV (contrôle manuel)", C["rose"], self.act_ouvrir_csv),
@@ -585,16 +411,15 @@ class Application:
             "« automatique » ou « vérifié » sont concernés. L'aperçu n'écrit rien ; « appliquer » renomme et garde un historique.",
         )
         self._rangee_boutons(cadre, [
-            ("APERÇU", C["mauve"], lambda: self.act_simple("renommer", "renommer_films.py", False)),
-            ("APPLIQUER", C["rose"], lambda: self.act_simple("renommer", "renommer_films.py", True)),
+            ("APERÇU", C["mauve"], lambda: self.act_renommer(False)),
+            ("APPLIQUER", C["rose"], lambda: self.act_renommer(True)),
         ])
 
     def _panneau_doublons(self, cadre) -> None:
         self._entete_panneau(
             cadre, "4 · Trier les doublons",
-            "Deux fichiers sont des doublons s'ils ont le même IMDb ID (langues et sous-titres ne comptent pas). Trois temps : "
-            "rassembler les copies dans _Doublons, supprimer à la main celles dont vous ne voulez plus, puis remettre les "
-            "versions gardées à leur place.",
+            "Deux fichiers sont des doublons s'ils ont le même IMDb ID (langues et sous-titres ne comptent pas). Trois temps : rassembler les "
+            "copies dans _Doublons, supprimer à la main celles dont vous ne voulez plus, puis remettre les versions gardées à leur place.",
         )
         self._rangee_boutons(cadre, [
             ("APERÇU", C["mauve"], lambda: self.act_doublons("rassembler", False)),
@@ -605,76 +430,89 @@ class Application:
             ("APERÇU", C["mauve"], lambda: self.act_doublons("remettre", False)),
             ("REMETTRE", C["rose"], lambda: self.act_doublons("remettre", True)),
         ], "3 · Remettre les versions conservées")
-        CaseNeon(cadre, "Remettre sous le nom d'origine (sans renommer au format standard)", self.v_sans_renommage, self.f_ui).pack(anchor="w", pady=(6, 0))
-        CaseNeon(cadre, "Au rassemblement : supprimer les dossiers d'origine devenus vides", self.v_dossiers_vides, self.f_ui).pack(anchor="w", pady=(4, 0))
+        tk.Frame(cadre, bg=C["panneau"], height=6).pack()
+        self._case(cadre, "Remettre sous le nom d'origine (sans renommer au format standard)", self.v_sans_renommage)
+        self._case(cadre, "Au rassemblement : supprimer les dossiers d'origine devenus vides", self.v_dossiers_vides)
 
-    def _panneau_prepa(self, cadre) -> None:
+    def _panneau_classer(self, cadre) -> None:
         self._entete_panneau(
-            cadre, "5a · Préparer le CSV Hallmark (une seule fois)",
-            "Le CSV Hallmark d'origine n'a pas d'imdb_id. Cette étape l'ajoute à partir des datasets IMDb. S'il reste des cas "
-            "ambigus, un fichier « _a_corriger » est créé : corrigez-y la colonne imdb_id, puis fusionnez. Le résultat est "
-            "automatiquement proposé à l'étape 5b.",
+            cadre, "5 · Classer les films",
+            "Range vos films dans des dossiers. Choisissez un mode, puis faites un APERÇU (rien n'est déplacé) avant d'APPLIQUER. "
+            "Vos choix sont enregistrés dans classement.json, à côté du CSV d'inventaire.",
         )
-        ChampChemin(cadre, "CSV Hallmark d'origine", self.v_hallmark_brut, "fichier", self.f_ui).pack(fill="x", pady=(0, 4))
-        self._rangee_boutons(cadre, [
-            ("1 · ENRICHIR", C["mauve"], self.act_enrichir),
-            ("OUVRIR LE CSV À CORRIGER", C["rose"], self.act_ouvrir_a_corriger),
-            ("2 · FUSIONNER", C["vert"], self.act_fusionner),
+        ChoixNeon(
+            cadre, [("normal", "Normal : par studio et/ou par genre"), ("hallmark", "Hallmark : par programmation saisonnière / série")],
+            self.v_mode, self.f_ui,
+        ).pack(anchor="w", pady=(0, 8))
+        self._lier(self.v_mode, "mode")
+
+        modes = tk.Frame(cadre, bg=C["panneau"])
+        modes.pack(anchor="w", fill="x")
+        modes.columnconfigure(0, weight=1)
+        self.bloc_normal, self.bloc_hallmark, self.bloc_csv_hallmark = (tk.Frame(modes, bg=C["panneau"]) for _ in range(3))
+        for ligne_grille, bloc in enumerate((self.bloc_normal, self.bloc_hallmark, self.bloc_csv_hallmark)):
+            bloc.grid(row=ligne_grille, column=0, sticky="ew", pady=(6, 0) if bloc is self.bloc_csv_hallmark else 0)
+
+        # Mode normal.
+        self.l_resume_studios = self._ligne_option(
+            self.bloc_normal, "Ranger par studio", self.v_par_studio, "par_studio", "CHOISIR LES STUDIOS…", self.dialogue_studios)
+        self.l_resume_genres = self._ligne_option(
+            self.bloc_normal, "Ranger par genre", self.v_par_genre, "par_genre", "CHOISIR LES CATÉGORIES…", self.dialogue_categories,
+            ("FILMS AMBIGUS…", self.act_trancher))
+        ligne = tk.Frame(self.bloc_normal, bg=C["panneau"])
+        ligne.pack(anchor="w", pady=(0, 4))
+        case = CaseNeon(ligne, "Ranger les films Hallmark à part, dans le dossier", self.v_hm_a_part, self.f_ui)
+        case.pack(side="left")
+        ChampSaisie(ligne, "", self.v_hm_dossier, self.f_ui, largeur=16).pack(side="left", padx=(6, 0))
+        self._lier(self.v_hm_a_part, "hallmark", "a_part")
+
+        # Mode Hallmark.
+        ChampSaisie(self.bloc_hallmark, "Dossier des films Hallmark", self.v_hm_dossier, self.f_ui, largeur=18, largeur_libelle=30).pack(anchor="w", pady=2)
+        ChampSaisie(self.bloc_hallmark, "Les autres films vont dans le dossier", self.v_non_hallmark, self.f_ui, largeur=18,
+                    aide="(vide = ils restent où ils sont)", largeur_libelle=30).pack(anchor="w", pady=2)
+        self._lier(self.v_hm_dossier, "hallmark", "dossier")
+        self._lier(self.v_non_hallmark, "hallmark", "non_hallmark")
+
+        # CSV Hallmark (mode Hallmark, ou films Hallmark à part).
+        ChampChemin(self.bloc_csv_hallmark, "CSV Hallmark", self.v_hallmark, "fichier", self.f_ui,
+                    aide="Colonne « title » obligatoire ; year, series, seasonal_programming...").pack(fill="x")
+        rangee = self._rangee_boutons(self.bloc_csv_hallmark, [
+            ("PRÉPARER LE CSV (IMDb ID)", C["mauve"], self.act_preparer_hallmark),
+            ("OUVRIR LE CSV", C["rose"], self.act_ouvrir_hallmark),
         ])
-
-    def _panneau_hallmark(self, cadre) -> None:
-        self._entete_panneau(
-            cadre, "5b · Ranger les films Hallmark",
-            "Croise l'IMDb ID de vos films avec le CSV Hallmark (champ du haut) et range chaque film dans <dossier des films>/"
-            "<seasonal programming>/, ou dans Série/<nom de la série>/ s'il appartient à une série. À faire de préférence après "
-            "le tri des doublons. Pour les petites séries (2 à 5 films), vous pouvez choisir de les ranger selon leur "
-            "seasonal programming plutôt que dans Série/.",
-        )
-        ligne = tk.Frame(cadre, bg=C["panneau"])
-        ligne.pack(anchor="w", pady=(0, 8))
-        BoutonNeon(ligne, "CHOISIR LES PETITES SÉRIES…", self.dialogue_series, C["vert"], police=self.f_gras).pack(side="left")
-        self.l_series = tk.Label(ligne, text="", bg=C["panneau"], fg=C["discret"], font=self.f_ui)
+        BoutonNeon(rangee, "PETITES SÉRIES…", self.dialogue_series, C["vert"], police=self.f_gras).pack(side="left")
+        self.l_series = tk.Label(rangee, text="", bg=C["panneau"], fg=C["discret"], font=self.f_ui)
         self.l_series.pack(side="left", padx=12)
-        self._maj_resume_series()
-        ChampChemin(cadre, "Destination Hallmark", self.v_dest_hallmark, "dossier", self.f_ui,
-                    aide="Vide = dans le dossier des films (comportement actuel). Créé s'il n'existe pas.").pack(fill="x", pady=(0, 4))
-        ChampChemin(cadre, "Films non Hallmark", self.v_non_hallmark, "dossier", self.f_ui,
-                    aide="Vide = laissés en place. Sinon déplacés dans ce dossier.").pack(fill="x", pady=(0, 6))
-        CaseNeon(cadre, "Supprimer les dossiers devenus vides après le déplacement", self.v_dossiers_vides, self.f_ui,
-                 "Jamais le dossier des films ni les destinations. Les corbeilles ($RECYCLE.BIN, .Trash...) ne sont jamais touchées.").pack(anchor="w", pady=(0, 6))
+
+        # Commun aux deux modes.
+        tk.Frame(cadre, bg=C["ligne"], height=1).pack(fill="x", pady=10)
+        ChampChemin(cadre, "Dossier de destination", self.v_destination, "dossier", self.f_ui,
+                    aide="Vide = le dossier des films.").pack(fill="x", pady=(0, 4))
+        self._case(cadre, "Supprimer les dossiers devenus vides après le déplacement", self.v_dossiers_vides)
         self._rangee_boutons(cadre, [
-            ("APERÇU", C["mauve"], lambda: self.act_simple("hallmark", "classer_hallmark.py", False)),
-            ("APPLIQUER", C["rose"], lambda: self.act_simple("hallmark", "classer_hallmark.py", True)),
+            ("APERÇU", C["mauve"], lambda: self.act_classer(False)),
+            ("APPLIQUER", C["rose"], lambda: self.act_classer(True)),
         ])
 
-    def _panneau_studios(self, cadre) -> None:
-        self._entete_panneau(
-            cadre, "6 · Classer par studio et par catégorie",
-            "Pour les films qui ne sont pas Hallmark : les range dans <Studio>/<Movies>/<Catégorie>/, par exemple "
-            "Disney/Movies/Animation/. Vous choisissez les groupes de studios (ex. tout ce qui est Disney, Pixar, Marvel sous « Disney ») "
-            "et les catégories de genres. Un film dont le studio n'est dans aucun groupe reste en place. Nécessite l'étape 2 "
-            "(colonnes genres et studio). Les films Hallmark ne sont jamais touchés (le CSV Hallmark du champ du haut sert à les reconnaître).",
-        )
-        ligne = tk.Frame(cadre, bg=C["panneau"])
-        ligne.pack(anchor="w", pady=(0, 8))
-        BoutonNeon(ligne, "STUDIOS ET CATÉGORIES…", self.dialogue_studios, C["vert"], police=self.f_gras).pack(side="left")
-        BoutonNeon(ligne, "OUVRIR LE FICHIER (AVANCÉ)", self.act_ouvrir_config_studios, C["discret"], police=self.f_gras).pack(side="left", padx=10)
-        ChampChemin(cadre, "Destination studios", self.v_dest_studios, "dossier", self.f_ui,
-                    aide="Vide = « Films non Hallmark » (5b) s'il est renseigné, sinon le dossier des films.").pack(fill="x", pady=(0, 6))
-        CaseNeon(cadre, "Supprimer les dossiers devenus vides après le déplacement", self.v_dossiers_vides, self.f_ui,
-                 "Jamais le dossier des films ni la destination.").pack(anchor="w", pady=(0, 6))
-        self._rangee_boutons(cadre, [
-            ("VOIR MES STUDIOS ET GENRES", C["vert"], self.act_lister_studios),
-            ("APERÇU", C["mauve"], lambda: self.act_studios(False)),
-            ("APPLIQUER", C["rose"], lambda: self.act_studios(True)),
-        ])
+    def _ligne_option(self, parent, texte, variable, cle, texte_bouton, commande, bouton2=None) -> tk.Label:
+        """Une case à cocher, son bouton « choisir… », éventuellement un 2e bouton, et un résumé. Retourne le résumé."""
+        ligne = tk.Frame(parent, bg=C["panneau"])
+        ligne.pack(anchor="w", pady=(0, 4), fill="x")
+        CaseNeon(ligne, texte, variable, self.f_ui).pack(side="left")
+        BoutonNeon(ligne, texte_bouton, commande, C["vert"], police=self.f_gras).pack(side="left", padx=10)
+        if bouton2:
+            BoutonNeon(ligne, bouton2[0], bouton2[1], C["ambre"], police=self.f_gras).pack(side="left")
+        resume = tk.Label(ligne, text="", bg=C["panneau"], fg=C["discret"], font=self.f_ui)
+        resume.pack(side="left", padx=10)
+        self._lier(variable, cle)
+        return resume
 
     def _panneau_annuler(self, cadre) -> None:
         self._entete_panneau(
             cadre, "↩ Revenir en arrière",
-            "Annule un renommage, un classement (Hallmark ou par studio) ou un tri de doublons à partir de son CSV d'historique : chaque fichier "
-            "retourne à son ancien emplacement et l'inventaire est mis à jour. Les historiques sont ceux du dossier du CSV d'inventaire. "
-            "Une annulation écrit elle-même un historique : on peut donc aussi l'annuler.",
+            "Annule un renommage, un classement ou un tri de doublons à partir de son CSV d'historique : chaque fichier retourne à son ancien "
+            "emplacement et l'inventaire est mis à jour. Les historiques sont ceux du dossier du CSV d'inventaire. Une annulation écrit "
+            "elle-même un historique : on peut donc aussi l'annuler.",
         )
         zone = tk.Frame(cadre, bg=C["panneau"])
         zone.pack(fill="x")
@@ -687,7 +525,8 @@ class Application:
         self.liste_hist.config(yscrollcommand=defilement.set)
         defilement.pack(side="right", fill="y")
         self.liste_hist.pack(side="left", fill="x", expand=True)
-        CaseNeon(cadre, "Supprimer les dossiers devenus vides après l'annulation", self.v_dossiers_vides, self.f_ui).pack(anchor="w", pady=(8, 0))
+        tk.Frame(cadre, bg=C["panneau"], height=6).pack()
+        self._case(cadre, "Supprimer les dossiers devenus vides après l'annulation", self.v_dossiers_vides)
         self._rangee_boutons(cadre, [
             ("APERÇU DE L'ANNULATION", C["mauve"], lambda: self.act_annuler(False)),
             ("ANNULER CETTE OPÉRATION", C["rose"], lambda: self.act_annuler(True)),
@@ -698,7 +537,8 @@ class Application:
     # ---------------------------------------------------------------- navigation / états
     def choisir_etape(self, cle: str) -> None:
         self.etape_choisie = cle
-        self.panneaux[cle].tkraise()
+        for autre, panneau in self.panneaux.items():  # seul le panneau choisi occupe de la place
+            panneau.grid() if autre == cle else panneau.grid_remove()
         if cle == "annuler":
             self.rafraichir_historiques()
         self._peindre_rail()
@@ -722,6 +562,8 @@ class Application:
         self.racine.after(450, lambda: self._pulser(not etat))
 
     def poser_statut(self, cle: str, statut: str) -> None:
+        if not self.rail_en_cours:  # script annexe (téléchargement, préparation Hallmark) : pas d'étape à colorer
+            return
         self.statuts[cle] = statut
         self._peindre_rail()
 
@@ -752,6 +594,7 @@ class Application:
             return "ok"
         return ""
 
+
     # ---------------------------------------------------------------- exécution d'un script
     def erreur(self, message: str) -> None:
         messagebox.showwarning("À corriger avant de lancer", message)
@@ -774,7 +617,8 @@ class Application:
             return None
         return Path(texte)
 
-    def lancer(self, cle: str, script: str, arguments: list, suivi=None, apercu=False, apres_succes=None, cwd=None) -> None:
+    def lancer(self, cle: str, script: str, arguments: list, suivi=None, apercu=False, apres_succes=None, cwd=None, rail: bool = True) -> None:
+        """Lance un script en arrière-plan. rail=False : l'avancement n'est pas reporté sur l'étape de la colonne de gauche."""
         if self.processus:
             return
         commande = [python_exe(), "-u", str(DOSSIER_SCRIPTS / script), *map(str, arguments)]
@@ -791,9 +635,9 @@ class Application:
         except OSError as erreur:
             self._ecrire(f"Échec du lancement : {erreur}\n", "err")
             return
-        self.interrompu, self.etape_en_cours, self.debut = False, cle, time.time()
+        self.interrompu, self.etape_en_cours, self.debut, self.rail_en_cours = False, cle, time.time(), rail
         self.apres_succes, self.est_apercu = apres_succes, apercu
-        self.suivi, self.suivi_etat = suivi, {"phase": 0, "total": 5}
+        self.suivi, self.suivi_etat = suivi, {"phase": 0, "total": 6}
         self.poser_statut(cle, "encours")
         self._verrouiller(True)
         self.l_statut.config(text="Démarrage…", fg=C["mauve"])
@@ -874,117 +718,227 @@ class Application:
         self.rafraichir_stats()
         self.rafraichir_historiques()
 
-    # ---------------------------------------------------------------- suivi de progression
-    def suivi_inventaire(self, ligne: str) -> None:
-        trouve = re.match(r"PROGRES (\d+)/(\d+)", ligne)
-        if trouve:
-            fait, total = int(trouve.group(1)), int(trouve.group(2))
-            fraction = fait / max(1, total)
-            self.barre.determine(fraction)
-            self.l_statut.config(text=f"Analyse des fichiers : {fait} / {total}  ({fraction:.0%})", fg=C["mauve"])
-            ecoule = time.time() - self.debut
-            if fraction > 0.02:
-                reste = int(ecoule / fraction * (1 - fraction))
-                self.suivi_etat["reste"] = f"   reste ~ {reste // 60} min {reste % 60:02d} s" if reste >= 60 else f"   reste ~ {reste} s"
-        elif "éléments trouvés" in ligne:
-            self.l_statut.config(text=ligne, fg=C["mauve"])
 
-    def suivi_imdb(self, ligne: str) -> None:
-        etat = self.suivi_etat
-        if re.match(r"Lecture des? ", ligne):
-            etat["phase"] += 1
-            if ligne.startswith("Lecture des titres (title.basics)") and etat["phase"] == 1:
-                etat["total"] = 2  # aucune recherche à faire : seulement les titres
-            total = etat["total"]
-            self.barre.phase((etat["phase"] - 1) / total, 1 / total)
-            self.l_statut.config(text=f"Phase {etat['phase']}/{total} · {ligne.rstrip('.')}", fg=C["mauve"])
-        elif "films à identifier" in ligne or "films dans l'inventaire" in ligne:
-            self.l_statut.config(text=ligne, fg=C["mauve"])
+    # ---------------------------------------------------------------- réglages du classement (classement.json)
+    def _fichier_classement(self) -> Path | None:
+        texte = self.v_csv.get().strip()
+        return Path(texte).with_name(NOM_CONFIG) if texte else None
 
-    def suivi_generique(self, ligne: str) -> None:
-        if ligne.strip():
-            self.l_statut.config(text=ligne.strip()[:110], fg=C["mauve"])
+    def _lier(self, variable: tk.Variable, *chemin: str) -> None:
+        """Relie un widget à une clé de la configuration : chaque modification y est écrite puis enregistrée."""
+        def mettre_a_jour(*_):
+            if self._chargement:
+                return
+            cible = self.classement
+            for cle in chemin[:-1]:
+                cible = cible[cle]
+            valeur = variable.get()
+            cible[chemin[-1]] = valeur.strip() if isinstance(valeur, str) else valeur
+            self._sauver_classement()
+            self._maj_visibilite()
+        variable.trace_add("write", mettre_a_jour)
+        self.liaisons.append((variable, chemin))
 
-    # ---------------------------------------------------------------- actions : étapes
-    def act_inventaire(self) -> None:
-        biblio, csv = self._dossier_biblio(), self._chemin_csv(doit_exister=False)
+    def charger_classement(self) -> None:
+        """Lit classement.json (valeurs par défaut s'il n'existe pas) et met à jour tous les widgets liés."""
+        fichier = self._fichier_classement()
+        self.classement_modifiable = True
+        try:
+            self.classement = charger_config(fichier or Path("."))
+        except ConfigInvalide as erreur:
+            self.classement = charger_config(Path("."))
+            self.classement_modifiable = False  # on n'écrase pas un fichier que l'utilisateur doit corriger
+            messagebox.showwarning(
+                "classement.json à corriger",
+                f"{erreur}\n\nCorrigez le fichier (ou supprimez-le pour repartir de zéro). En attendant, les réglages du classement "
+                "ne seront pas enregistrés.",
+            )
+        self._chargement = True
+        for variable, chemin in self.liaisons:
+            valeur = self.classement
+            for cle in chemin:
+                valeur = valeur[cle]
+            variable.set(valeur if valeur is not None else "")
+        self._chargement = False
+        self._maj_visibilite()
+        self._maj_resumes()
+
+    def _sauver_classement(self) -> None:
+        fichier = self._fichier_classement()
+        if not fichier or not fichier.parent.is_dir() or not self.classement_modifiable:
+            return
+        try:
+            sauver_config(fichier, self.classement)
+        except (ConfigInvalide, OSError) as erreur:
+            self._ecrire(f"Avertissement : réglages du classement non enregistrés ({erreur})\n", "warn")
+
+    def _modifier_classement(self, modifs: dict) -> None:
+        """Appelé par les fenêtres de choix une fois validées."""
+        self.classement.update(modifs)
+        self._sauver_classement()
+        self._maj_resumes()
+
+    def _maj_visibilite(self) -> None:
+        """N'affiche que les réglages utiles au mode choisi."""
+        mode_hallmark = self.v_mode.get() == "hallmark"
+        hallmark_utile = mode_hallmark or self.v_hm_a_part.get()
+        for bloc, visible in ((self.bloc_normal, not mode_hallmark), (self.bloc_hallmark, mode_hallmark), (self.bloc_csv_hallmark, hallmark_utile)):
+            bloc.grid() if visible else bloc.grid_remove()
+
+    def _maj_resumes(self) -> None:
+        c = self.classement
+        studios = list(c["studios"])
+        self.l_resume_studios.config(text=f"{len(studios)} groupe(s)" if studios else "aucun groupe")
+        self.l_resume_genres.config(text=f"{len(c['categories'])} catégorie(s)")
+        n = len(c["hallmark"]["series_par_programmation"])
+        self.l_series.config(text=f"{n} exception(s)" if n else "aucune exception", fg=C["vert"] if n else C["discret"])
+
+    def _csv_modifie(self) -> None:
+        self.charger_classement()
+        self.rafraichir_stats()
+
+    # ---------------------------------------------------------------- fenêtres de choix
+    def _lignes_inventaire(self, colonnes_requises=("genres", "studio")) -> list[dict] | None:
+        csv = self._chemin_csv()
+        if not csv:
+            return None
+        try:
+            colonnes, lignes = lire_csv(csv)
+        except Exception as erreur:  # noqa: BLE001
+            self.erreur(f"Impossible de lire l'inventaire :\n{erreur}")
+            return None
+        if any(c not in colonnes for c in colonnes_requises):
+            self.erreur("L'inventaire n'a pas encore les colonnes genres et studio : lancez d'abord l'étape 2 (IMDb ID).")
+            return None
+        return lignes
+
+    def _regles(self) -> Regles | None:
+        try:
+            return Regles(self.classement)
+        except ConfigInvalide:
+            return None
+
+    def dialogue_studios(self) -> None:
+        if (lignes := self._lignes_inventaire()) is not None:
+            DialogueStudios(self, self.classement, statistiques(lignes, self._regles()), self._modifier_classement)
+
+    def dialogue_categories(self) -> None:
+        if (lignes := self._lignes_inventaire()) is not None:
+            DialogueCategories(self, self.classement, statistiques(lignes, self._regles()), lignes, self._modifier_classement)
+
+    def dialogue_series(self) -> None:
+        hallmark = self._csv_hallmark_pret()
+        if not hallmark or (lignes := self._lignes_inventaire(("imdb_id",))) is None:
+            return
+        try:
+            from classement import charger_series
+            catalogue, (films_hallmark, _) = charger_series(hallmark), charger_hallmark(hallmark)
+        except (ConfigInvalide, OSError) as erreur:
+            self.erreur(f"Impossible de lire le CSV Hallmark :\n{erreur}")
+            return
+        possedes: dict[str, set[str]] = {}  # séries dont au moins un film est dans l'inventaire (identifié de façon sûre)
+        for ligne in filter(est_film_a_traiter, lignes):
+            infos = films_hallmark.get(extraire_imdb_id(ligne["imdb_id"]))
+            if infos and infos["serie"] and not ligne.get("emplacement_origine") and statut_utilisable(ligne["statut_imdb"]):
+                possedes.setdefault(infos["serie"], set()).add(extraire_imdb_id(ligne["imdb_id"]))
+        series = {
+            nom: {"films": catalogue.get(nom, {}).get("films", len(ids)), "possedes": len(ids),
+                  "programmations": catalogue.get(nom, {}).get("programmations", {})}
+            for nom, ids in possedes.items()
+        }
+        if not series:
+            self.erreur("Aucun film de série Hallmark trouvé dans votre inventaire.\n\nVérifiez que l'étape 2 est faite, que les films sont "
+                        "« automatique » ou « vérifié », et que le CSV Hallmark contient leurs imdb_id (bouton « Préparer le CSV »).")
+            return
+
+        def fini(choisies: list[str], taille: int) -> None:
+            self.taille_petite_serie = taille
+            self._modifier_classement({"hallmark": {**self.classement["hallmark"], "series_par_programmation": choisies}})
+            self._sauver_reglages()
+        DialogueSeries(self, series, self.classement["hallmark"]["series_par_programmation"], self.taille_petite_serie, fini)
+
+    # ---------------------------------------------------------------- actions : étapes 1 à 4
+    def _confirmer_application(self, cle: str, verbe: str) -> bool:
+        if cle not in self.apercus and not messagebox.askyesno(
+            "Pas d'aperçu", "Vous n'avez pas encore fait d'aperçu pour cette étape.\nÀ votre place, je commencerais par là. Appliquer quand même ?"
+        ):
+            return False
+        return messagebox.askyesno("Confirmer", f"Cette opération va {verbe} des fichiers sur le disque (un historique permet de revenir en arrière).\n\nContinuer ?")
+
+    def act_inventaire(self, recreer: bool = False) -> None:
+        biblio, csv = self._dossier_biblio(), self._chemin_csv()
         if not biblio or not csv:
             return
-        if shutil.which("ffprobe") is None:
-            self.erreur("ffprobe est introuvable. Installez FFmpeg :\n  Windows : winget install ffmpeg\n  macOS : brew install ffmpeg\n  Linux : sudo apt install ffmpeg\n\nPuis relancez cette interface.")
-            return
-        arguments = [biblio, "-o", csv]
+        arguments: list = [biblio, "-o", csv]
         if csv.exists():
-            if not messagebox.askyesno(
-                "CSV déjà existant",
-                f"{csv.name} existe déjà.\n\nLe remplacer ? Les colonnes IMDb déjà remplies (et vos corrections) seront PERDUES.",
-                icon="warning",
-            ):
-                return
-            arguments.append("--ecraser")
-        self.lancer("inventaire", "inventaire_films.py", arguments, suivi=self.suivi_inventaire)
+            if recreer:
+                if not messagebox.askyesno("Tout recréer ?", "Le CSV existant sera remplacé : les IMDb ID, corrections et studios déjà trouvés seront PERDUS.\n\nPour garder votre travail, utilisez plutôt « Lancer / mettre à jour ».\n\nTout recréer quand même ?"):
+                    return
+                arguments.append("--ecraser")
+            else:
+                arguments.append("--mettre-a-jour")
+        if (recreer or not csv.exists()) and shutil.which("ffprobe") is None:
+            self.erreur("ffprobe est introuvable. Installez FFmpeg (voir le README) puis relancez.")
+            return
+        self.lancer("inventaire", "inventaire_films.py", arguments, suivi=self.suivi_inventaire, apres_succes=self.rafraichir_stats)
+
+    def _datasets_prets(self) -> Path | None:
+        dossier = Path(self.v_imdb.get().strip() or ".")
+        if any(etat is None for etat in etat_fichiers(dossier).values()):
+            if messagebox.askyesno("Datasets IMDb manquants", f"Les fichiers IMDb ne sont pas (tous) dans :\n{dossier}\n\nLes télécharger maintenant (environ 1 Go) ?"):
+                self.act_telecharger()
+            return None
+        return dossier
+
+    def act_telecharger(self) -> None:
+        texte = self.v_imdb.get().strip()
+        if not texte:
+            self.erreur("Indiquez le dossier où enregistrer les datasets IMDb (champ « Dossier des datasets IMDb »).")
+            return
+        if not messagebox.askyesno("Télécharger les datasets IMDb", f"Les fichiers manquants, ou vieux de plus de {AGE_MAX_DATASETS} jours, seront téléchargés "
+                                   f"depuis datasets.imdbws.com (jusqu'à environ 1 Go) dans :\n{texte}\n\nContinuer ?"):
+            return
+        self.lancer("imdb", "telecharger_imdb.py", [texte, "--age-max", AGE_MAX_DATASETS], suivi=self.suivi_telechargement,
+                    apres_succes=self.rafraichir_etat_imdb, rail=False)
+
+    def rafraichir_etat_imdb(self) -> None:
+        etat = etat_fichiers(Path(self.v_imdb.get().strip() or "."))
+        manquants = [nom.removeprefix("title.") for nom, infos in etat.items() if infos is None]
+        if manquants:
+            self.l_datasets.config(text=f"manquant : {', '.join(manquants)}", fg=C["ambre"])
+        else:
+            age = max(infos[0] for infos in etat.values())
+            self.l_datasets.config(text=f"{len(etat)} fichiers présents (le plus ancien : {age:.0f} jour(s))", fg=C["vert"])
 
     def act_imdb(self) -> None:
         csv = self._chemin_csv()
-        if not csv:
+        dossier = self._datasets_prets() if csv else None
+        if not csv or not dossier:
             return
-        dossier = Path(self.v_imdb.get().strip() or ".")
-        manquants = [n for n in ("title.basics", "title.akas", "title.ratings") if not (dossier / f"{n}.tsv.gz").is_file()]
-        if manquants:
-            self.erreur(
-                f"Fichiers IMDb introuvables dans :\n{dossier}\n\nManquants : {', '.join(m + '.tsv.gz' for m in manquants)}\n\n"
-                "Téléchargez-les (sans les décompresser) sur https://datasets.imdbws.com/"
-            )
-            return
-        arguments = [csv, "--imdb-dir", dossier]
+        arguments: list = [csv, "--imdb-dir", dossier]
         if self.v_reessayer.get():
             arguments.append("--reessayer")
         if not self.v_secours.get():
             arguments.append("--sans-recherche-dans-nom")
         if not self.v_studio.get():
             arguments.append("--sans-studio")
-        self.lancer("imdb", "trouver_imdb_id.py", arguments, suivi=self.suivi_imdb)
+        self.lancer("imdb", "trouver_imdb_id.py", arguments, suivi=self.suivi_imdb, apres_succes=self.rafraichir_stats)
 
     def act_ouvrir_csv(self) -> None:
         csv = self._chemin_csv()
         if csv:
             ouvrir_dans_systeme(csv)
 
-    def _confirmer_application(self, cle: str, action: str) -> bool:
-        avertissement = "" if cle in self.apercus else "\n\nVous n'avez pas encore lancé d'APERÇU pour cette étape pendant cette session."
-        return messagebox.askyesno(
-            "Appliquer pour de bon ?",
-            f"Cette étape va {action} réellement vos fichiers. Un historique CSV est écrit pour pouvoir revenir en arrière.{avertissement}\n\nContinuer ?",
-            icon="warning",
-        )
-
-    def act_simple(self, cle: str, script: str, appliquer: bool) -> None:
+    def act_renommer(self, appliquer: bool) -> None:
         csv = self._chemin_csv()
         if not csv:
             return
         arguments: list = [csv]
-        if cle == "hallmark":
-            biblio = self._dossier_biblio()
-            hallmark = self.v_hallmark.get().strip()
-            if not biblio:
-                return
-            if not hallmark or not Path(hallmark).is_file():
-                self.erreur("Indiquez le CSV Hallmark (champ du haut). Il doit contenir une colonne imdb_id : sinon passez par l'étape 5a.")
-                return
-            destination = self.v_dest_hallmark.get().strip() or str(biblio)
-            arguments += ["--hallmark", hallmark, "--racine", destination, "--bibliotheque", biblio]
-            non_hallmark = self.v_non_hallmark.get().strip()
-            if non_hallmark:
-                arguments += ["--dossier-non-hallmark", non_hallmark]
-            for nom in self.series_programmation:
-                arguments += ["--suivre-programmation", nom]
-            if self.v_dossiers_vides.get():
-                arguments.append("--supprimer-dossiers-vides")
         if appliquer:
-            if not self._confirmer_application(cle, "renommer" if cle == "renommer" else "déplacer"):
+            if not self._confirmer_application("renommer", "renommer"):
                 return
             arguments.append("--appliquer")
-        self.lancer(cle, script, arguments, suivi=self.suivi_generique, apercu=not appliquer)
+        self.lancer("renommer", "renommer_films.py", arguments, suivi=self.suivi_generique, apercu=not appliquer)
 
     def act_doublons(self, commande: str, appliquer: bool) -> None:
         csv = self._chemin_csv()
@@ -1006,13 +960,111 @@ class Application:
             arguments.append("--appliquer")
         self.lancer("doublons", "gerer_doublons.py", arguments, suivi=self.suivi_generique, apercu=not appliquer)
 
+    def act_ouvrir_doublons(self) -> None:
+        biblio = self._dossier_biblio()
+        if not biblio:
+            return
+        dossier = biblio / DOSSIER_DOUBLONS
+        if dossier.is_dir():
+            ouvrir_dans_systeme(dossier)
+        else:
+            self.erreur(f"Le dossier {dossier} n'existe pas encore.\nLancez d'abord « Rassembler » (avec appliquer).")
+
+    # ---------------------------------------------------------------- actions : classement
+    def _csv_hallmark_pret(self) -> Path | None:
+        texte = self.v_hallmark.get().strip()
+        if not texte or not Path(texte).is_file():
+            self.erreur("Indiquez le CSV Hallmark (champ « CSV Hallmark » du panneau Classer).")
+            return None
+        return Path(texte)
+
+    def act_preparer_hallmark(self) -> None:
+        hallmark = self._csv_hallmark_pret()
+        dossier = self._datasets_prets() if hallmark else None
+        if hallmark and dossier:
+            self.lancer("classer", "trouver_imdb_id.py", [hallmark, "--imdb-dir", dossier], suivi=self.suivi_imdb, rail=False)
+
+    def act_ouvrir_hallmark(self) -> None:
+        if hallmark := self._csv_hallmark_pret():
+            ouvrir_dans_systeme(hallmark)
+
+    def _plan(self):
+        """Calcule le plan de classement dans l'application (sans rien déplacer). Retourne le Plan, ou None après avoir expliqué."""
+        csv, biblio = self._chemin_csv(), self._dossier_biblio()
+        if not csv or not biblio:
+            return None
+        try:
+            regles = Regles(self.classement)
+            hallmark = None
+            if regles.hallmark_actif:
+                if not (fichier := self._csv_hallmark_pret()):
+                    return None
+                hallmark, _ = charger_hallmark(fichier)
+            lignes = self._lignes_inventaire()
+            if lignes is None:
+                return None
+            return planifier(lignes, regles, Path(self.v_destination.get().strip() or biblio), hallmark, charger_choix(csv.with_name(NOM_CHOIX)))
+        except ConfigInvalide as erreur:
+            self.erreur(str(erreur))
+            return None
+
+    def act_classer(self, appliquer: bool) -> None:
+        csv, biblio = self._chemin_csv(), self._dossier_biblio()
+        if not csv or not biblio:
+            return
+        if not self.classement_modifiable:
+            self.erreur("classement.json est illisible : corrigez-le (ou supprimez-le), puis changez de CSV ou relancez l'interface.")
+            return
+        arguments: list = ["classer", csv, "--racine", self.v_destination.get().strip() or biblio, "--bibliotheque", biblio]
+        if (self.v_mode.get() == "hallmark" or self.v_hm_a_part.get()):
+            if not (hallmark := self._csv_hallmark_pret()):
+                return
+            arguments += ["--hallmark", hallmark]
+        if self.v_dossiers_vides.get():
+            arguments.append("--supprimer-dossiers-vides")
+        if appliquer:
+            plan = self._plan()
+            if plan is None:
+                return
+            if plan.ambigus and not messagebox.askyesno(
+                "Films ambigus", f"{len(plan.ambigus)} film(s) correspondent à plusieurs catégories et ne seront PAS déplacés tant que vous n'aurez pas "
+                "choisi (bouton « Trancher les films ambigus »).\n\nAppliquer quand même pour tous les autres ?",
+            ):
+                return
+            if not self._confirmer_application("classer", "déplacer"):
+                return
+            arguments.append("--appliquer")
+        self.lancer("classer", "classer.py", arguments, suivi=self.suivi_generique, apercu=not appliquer,
+                    apres_succes=None if appliquer else self._proposer_de_trancher)
+
+    def _proposer_de_trancher(self) -> None:
+        """Après un aperçu : s'il reste des films ambigus, propose de les trancher tout de suite."""
+        plan = self._plan()
+        if plan and plan.ambigus and messagebox.askyesno("Films ambigus", f"{len(plan.ambigus)} film(s) correspondent à plusieurs catégories.\n\nLes trancher maintenant ?"):
+            self.act_trancher()
+
+    def act_trancher(self) -> None:
+        plan = self._plan()
+        if plan is None:
+            return
+        if not plan.ambigus:
+            messagebox.showinfo("Films ambigus", "Aucun film ambigu avec vos réglages actuels.")
+            return
+        fichier = self._chemin_csv().with_name(NOM_CHOIX)
+
+        def fini(choix: dict) -> None:
+            sauver_choix(fichier, choix)
+            self._ecrire(f"Choix enregistrés dans {fichier.name}. Relancez l'aperçu pour voir le résultat.\n", "ok")
+        DialogueAmbigus(self, plan.ambigus, charger_choix(fichier), fini)
+
+    # ---------------------------------------------------------------- historiques et annulation
     def rafraichir_historiques(self) -> None:
         texte = self.v_csv.get().strip()
         dossier = Path(texte).parent if texte else None
         manuels = [h for h in self.historiques if dossier is None or h.parent != dossier]
         trouves, vus = [], set()
         if dossier and dossier.is_dir():
-            for motif, libelle in MOTIFS_HISTORIQUE:  # le premier motif qui reconnaît un fichier l'emporte
+            for motif, libelle in MOTIFS_HISTORIQUE:
                 for f in dossier.glob(motif):
                     if f not in vus:
                         vus.add(f)
@@ -1046,10 +1098,8 @@ class Application:
         if not self.historiques or not selection:
             self.erreur("Choisissez d'abord un historique dans la liste.")
             return
-        historique = self.historiques[selection[0]]
-        biblio = self.v_biblio.get().strip()
-        arguments: list = [historique, "--inventaire", csv]
-        if biblio:
+        arguments: list = [self.historiques[selection[0]], "--inventaire", csv]
+        if biblio := self.v_biblio.get().strip():
             arguments += ["--bibliotheque", biblio]
         if self.v_dossiers_vides.get():
             arguments.append("--supprimer-dossiers-vides")
@@ -1059,461 +1109,62 @@ class Application:
             arguments.append("--appliquer")
         self.lancer("annuler", "annuler_historique.py", arguments, suivi=self.suivi_generique, apercu=not appliquer)
 
-    def act_ouvrir_doublons(self) -> None:
-        biblio = self._dossier_biblio()
-        if not biblio:
-            return
-        dossier = biblio / DOSSIER_DOUBLONS
-        if dossier.is_dir():
-            ouvrir_dans_systeme(dossier)
-        else:
-            self.erreur(f"Le dossier {dossier} n'existe pas encore.\nLancez d'abord « Rassembler » (avec appliquer).")
+    # ---------------------------------------------------------------- suivi de progression
+    def suivi_inventaire(self, ligne: str) -> None:
+        if m := re.match(r"PROGRES (\d+)/(\d+)", ligne):
+            fait, total = int(m[1]), max(1, int(m[2]))
+            self.barre.determine(fait / total)
+            self.l_statut.config(text=f"Analyse des fichiers : {fait} / {total}", fg=C["mauve"])
 
-    # -- Classement par studio
-    def _config_studios(self, doit_exister: bool = True) -> Path | None:
-        csv = self._chemin_csv()
-        if not csv:
-            return None
-        fichier = csv.with_name("classement_studios.json")
-        if doit_exister and not fichier.is_file():
-            self.erreur("Aucune configuration pour l'instant.\n\nCliquez d'abord sur « STUDIOS ET CATÉGORIES… » pour choisir vos "
-                        "groupes de studios et vos catégories, puis enregistrez.")
-            return None
-        return fichier
+    def suivi_telechargement(self, ligne: str) -> None:
+        if m := re.match(r"PROGRES (\d+)/(\d+)", ligne):
+            fait, total = int(m[1]), max(1, int(m[2]))
+            self.barre.determine(fait / total)
+            self.l_statut.config(text=f"Téléchargement : {fait} / {total} Mo", fg=C["mauve"])
+        elif ligne.startswith("Téléchargement de"):
+            self.l_statut.config(text=ligne.rstrip(".") , fg=C["mauve"])
 
-    def act_ouvrir_config_studios(self) -> None:
-        fichier = self._config_studios(doit_exister=False)
-        if not fichier:
-            return
-        if not fichier.is_file():
-            self.erreur("Le fichier n'existe pas encore : cliquez d'abord sur « STUDIOS ET CATÉGORIES… » et enregistrez.")
-            return
-        ouvrir_dans_systeme(fichier)
+    def suivi_imdb(self, ligne: str) -> None:
+        """La recherche annonce son nombre de phases (« PROGRES phases=6 ») puis chaque lecture de dataset en démarre une."""
+        etat = self.suivi_etat
+        if m := re.match(r"PROGRES phases=(\d+)", ligne):
+            etat["total"] = int(m[1])
+        elif re.match(r"Lecture des? ", ligne):
+            etat["phase"] += 1
+            self.barre.determine(min(0.97, (etat["phase"] - 1) / etat["total"] + 0.02))
+            self.l_statut.config(text=f"Phase {etat['phase']} / {etat['total']} : {ligne.rstrip('.')}", fg=C["mauve"])
+        elif ligne.startswith("Studios :"):
+            self.l_statut.config(text=ligne, fg=C["mauve"])
 
-    def act_lister_studios(self) -> None:
-        csv = self._chemin_csv()
-        if csv:
-            self.lancer("studios", "classer_studios.py", ["lister", csv], suivi=self.suivi_generique, apercu=True)
-
-    def act_studios(self, appliquer: bool) -> None:
-        csv = self._chemin_csv()
-        biblio = self._dossier_biblio() if csv else None
-        if not csv or not biblio or not self._config_studios():
-            return
-        destination = self.v_dest_studios.get().strip() or self.v_non_hallmark.get().strip() or str(biblio)
-        arguments: list = ["classer", csv, "--racine", destination, "--bibliotheque", biblio]
-        hallmark = self.v_hallmark.get().strip()
-        if hallmark and Path(hallmark).is_file():
-            arguments += ["--hallmark", hallmark]
-        if self.v_dossiers_vides.get():
-            arguments.append("--supprimer-dossiers-vides")
-        if appliquer:
-            if not self._confirmer_application("studios", "déplacer"):
-                return
-            arguments.append("--appliquer")
-        self.lancer("studios", "classer_studios.py", arguments, suivi=self.suivi_generique, apercu=not appliquer)
-
-    def dialogue_studios(self) -> None:
-        """Fenêtre pour définir les groupes de studios et les catégories (écrit classement_studios.json)."""
-        fichier = self._config_studios(doit_exister=False)
-        if not fichier:
-            return
-        try:
-            from classer_studios import CONFIG_MODELE, valider_config, separer_studios
-        except ImportError:
-            self.erreur("classer_studios.py est introuvable : il doit être dans le même dossier que lancer_gui.py.")
-            return
-        modele = {k: v for k, v in CONFIG_MODELE.items() if not k.startswith("_")}
-        config = dict(modele)
-        if fichier.is_file():
-            try:
-                config.update({k: v for k, v in json.loads(fichier.read_text(encoding="utf-8-sig")).items() if not k.startswith("_")})
-            except (OSError, ValueError) as erreur:
-                self.erreur(f"{fichier.name} est illisible ({erreur}).\nCorrigez-le (bouton « Ouvrir le fichier ») ou supprimez-le pour repartir de l'exemple.")
-                return
-
-        # Studios et genres réellement présents dans l'inventaire (aide à la saisie).
-        studios_presents, genres_presents = Counter(), Counter()
-        try:
-            _, lignes = lire_csv(self._chemin_csv())
-            for l in lignes:
-                if l.get("type") == "fichier" and est_video(Path(l.get("nom", ""))) and l.get("imdb_id", "").strip():
-                    studios_presents.update(separer_studios(l.get("studio", ""))[0])
-                    genres_presents.update(g.strip() for g in l.get("genres", "").split(",") if g.strip())
-        except Exception:  # noqa: BLE001
-            pass
-
-        def en_texte(dico) -> str:
-            return "\n".join(f"{nom}: {', '.join(liste if isinstance(liste, list) else [liste])}" for nom, liste in dico.items())
-
-        fenetre = tk.Toplevel(self.racine)
-        fenetre.title("Studios et catégories")
-        fenetre.configure(bg=C["fond"])
-        fenetre.geometry("1180x860")
-        fenetre.minsize(980, 700)
-        fenetre.transient(self.racine)
-        tk.Label(fenetre, text="Studios et catégories", bg=C["fond"], fg=C["mauve"], font=self.f_titre).pack(anchor="w", padx=16, pady=(14, 2))
-        tk.Label(
-            fenetre, bg=C["fond"], fg=C["discret"], font=self.f_ui, justify="left", anchor="w", wraplength=1120,
-            text="Une ligne par dossier, au format  Nom du dossier: nom 1, nom 2, …   Les films sont rangés dans <Studio>/<Movies>/<Catégorie>/. "
-                 "Studios : un film va dans le premier groupe (de haut en bas) dont un nom apparaît en mots entiers dans l'un de ses studios "
-                 "(« Disney » reconnaît « Walt Disney Pictures »). Un studio absent de la liste = film laissé en place. "
-                 "Catégories : genres IMDb en anglais ou en français ; une ligne peut regrouper plusieurs genres.",
-        ).pack(anchor="w", padx=16)
-
-        pied = tk.Frame(fenetre, bg=C["fond"])
-        pied.pack(side="bottom", fill="x", padx=16, pady=12)
-        corps = tk.Frame(fenetre, bg=C["fond"])
-        corps.pack(fill="both", expand=True, padx=16, pady=(8, 0))
-        corps.columnconfigure(0, weight=1)
-        corps.rowconfigure(0, weight=1)
-
-        def zone_texte(parent, hauteur, contenu, lecture_seule=False):
-            cadre_texte = tk.Frame(parent, bg=C["panneau"], highlightthickness=1, highlightbackground=C["ligne"])
-            zone = tk.Text(cadre_texte, height=hauteur, wrap="none", bg=C["panneau2"] if not lecture_seule else C["console"], fg=C["texte"],
-                           insertbackground=C["mauve"], relief="flat", font=self.f_mono, undo=True, highlightthickness=0, padx=8, pady=6)
-            barre = self.ttk.Scrollbar(cadre_texte, orient="vertical", command=zone.yview)
-            zone.config(yscrollcommand=barre.set)
-            barre.pack(side="right", fill="y")
-            zone.pack(side="left", fill="both", expand=True)
-            zone.insert("1.0", contenu)
-            if lecture_seule:
-                zone.config(state="disabled")
-            return cadre_texte, zone
-
-        # Colonne de droite : ce que contient l'inventaire.
-        droite = tk.Frame(corps, bg=C["fond"])
-        droite.grid(row=0, column=1, sticky="ns", padx=(14, 0))
-        tk.Label(droite, text="Dans votre inventaire", bg=C["fond"], fg=C["texte"], font=self.f_gras).pack(anchor="w")
-        if studios_presents or genres_presents:
-            reference = "STUDIOS (nombre de films)\n" + "\n".join(f"{n:4d}  {nom}" for nom, n in studios_presents.most_common()) \
-                + "\n\nGENRES (nombre de films)\n" + "\n".join(f"{n:4d}  {nom}" for nom, n in genres_presents.most_common())
-        else:
-            reference = "Aucun studio ni genre trouvé.\nLancez l'étape 2 (IMDb ID)."
-        cadre_ref, zone_ref = zone_texte(droite, 10, reference, lecture_seule=True)
-        zone_ref.config(width=34)
-        cadre_ref.pack(fill="both", expand=True, pady=(4, 0))
-
-        gauche = tk.Frame(corps, bg=C["fond"])
-        gauche.grid(row=0, column=0, sticky="nsew")
-        gauche.columnconfigure(0, weight=1)
-        gauche.rowconfigure(1, weight=1)
-        gauche.rowconfigure(3, weight=2)
-        tk.Label(gauche, text="Groupes de studios (ordre = priorité)", bg=C["fond"], fg=C["texte"], font=self.f_gras).grid(row=0, column=0, sticky="w")
-        cadre_studios, t_studios = zone_texte(gauche, 7, en_texte(config["studios"]))
-        cadre_studios.grid(row=1, column=0, sticky="nsew", pady=(2, 8))
-        tk.Label(gauche, text="Catégories (genres regroupés)", bg=C["fond"], fg=C["texte"], font=self.f_gras).grid(row=2, column=0, sticky="w")
-        cadre_cat, t_categories = zone_texte(gauche, 9, en_texte(config["categories"]))
-        cadre_cat.grid(row=3, column=0, sticky="nsew", pady=(2, 8))
-
-        options = tk.Frame(gauche, bg=C["fond"])
-        options.grid(row=4, column=0, sticky="ew")
-        options.columnconfigure(1, weight=1)
-        v_films, v_series = tk.StringVar(value=config["dossier_films"]), tk.StringVar(value=config["dossier_series"])
-        v_defaut, v_autres = tk.StringVar(value=config["categorie_par_defaut"]), tk.StringVar(value=config["dossier_autres_studios"])
-        v_inconnu = tk.StringVar(value=config["dossier_studio_inconnu"])
-        v_structure = tk.StringVar(value=", ".join(config["structure"]) if isinstance(config["structure"], list) else "")
-        v_ordre = tk.BooleanVar(value=config["priorite_categories"] != "premier_genre_du_film")
-        v_distrib = tk.BooleanVar(value=bool(config["inclure_distributeurs"]))
-        lignes_options = [
-            ("Niveau « films »", v_films, "Nom du dossier pour les films (vide = pas de niveau)"),
-            ("Niveau « séries »", v_series, "Pour les épisodes de séries (S01E04)"),
-            ("Catégorie par défaut", v_defaut, "Film dont aucun genre n'est dans vos catégories"),
-            ("Autres studios", v_autres, "Vide = les films d'un studio non listé restent en place"),
-            ("Studio inconnu", v_inconnu, "Vide = les films sans studio restent en place"),
-            ("Ordre des niveaux", v_structure, "studio, type, categorie (« studio » obligatoire ; « type » = Movies/Series)"),
-        ]
-        for i, (libelle, variable, aide) in enumerate(lignes_options):
-            tk.Label(options, text=libelle, bg=C["fond"], fg=C["discret"], font=self.f_ui, width=20, anchor="w").grid(row=i, column=0, sticky="w", pady=1)
-            tk.Entry(options, textvariable=variable, width=30, bg=C["panneau2"], fg=C["texte"], insertbackground=C["mauve"], relief="flat", font=self.f_ui,
-                     highlightthickness=1, highlightbackground=C["ligne"], highlightcolor=C["mauve"]).grid(row=i, column=1, sticky="ew", ipady=2, pady=1)
-            tk.Label(options, text=aide, bg=C["fond"], fg=C["discret"], font=self.f_ui, anchor="w").grid(row=i, column=2, sticky="w", padx=(10, 0))
-        CaseNeon(options, "La première catégorie de la liste qui convient l'emporte", v_ordre, self.f_ui,
-                 "Décoché : le premier genre du film qui appartient à une catégorie décide.", fond=C["fond"]
-                 ).grid(row=len(lignes_options), column=0, columnspan=3, sticky="w", pady=(8, 2))
-        CaseNeon(options, "Accepter un studio qui n'est que distributeur", v_distrib, self.f_ui,
-                 "Les studios marqués « (distrib.) » dans l'inventaire.", fond=C["fond"]
-                 ).grid(row=len(lignes_options) + 1, column=0, columnspan=3, sticky="w", pady=(4, 0))
-
-        def lire_blocs(texte: str, nom_bloc: str) -> dict:
-            resultat = {}
-            for numero, ligne in enumerate(texte.splitlines(), 1):
-                ligne = ligne.strip()
-                if not ligne or ligne.startswith("#"):
-                    continue
-                nom, deux_points, liste = ligne.partition(":")
-                if not deux_points or not nom.strip():
-                    raise ValueError(f"{nom_bloc}, ligne {numero} : format attendu « Nom du dossier: nom 1, nom 2 » (« {ligne} »).")
-                resultat[nom.strip()] = [x.strip() for x in liste.split(",") if x.strip()]
-            return resultat
-
-        def remplir(source: dict) -> None:
-            for zone, cle in ((t_studios, "studios"), (t_categories, "categories")):
-                zone.delete("1.0", "end")
-                zone.insert("1.0", en_texte(source[cle]))
-            for variable, cle in ((v_films, "dossier_films"), (v_series, "dossier_series"), (v_defaut, "categorie_par_defaut"),
-                                  (v_autres, "dossier_autres_studios"), (v_inconnu, "dossier_studio_inconnu")):
-                variable.set(source[cle])
-            v_structure.set(", ".join(source["structure"]))
-            v_ordre.set(source["priorite_categories"] != "premier_genre_du_film")
-            v_distrib.set(bool(source["inclure_distributeurs"]))
-
-        def enregistrer() -> None:
-            try:
-                nouveau = {
-                    "_aide": CONFIG_MODELE["_aide"],
-                    "dossier_films": v_films.get().strip(), "dossier_series": v_series.get().strip(),
-                    "structure": [n.strip() for n in v_structure.get().split(",") if n.strip()],
-                    "priorite_categories": "ordre_des_categories" if v_ordre.get() else "premier_genre_du_film",
-                    "categorie_par_defaut": v_defaut.get().strip(), "inclure_distributeurs": v_distrib.get(),
-                    "dossier_autres_studios": v_autres.get().strip(), "dossier_studio_inconnu": v_inconnu.get().strip(),
-                    "studios": lire_blocs(t_studios.get("1.0", "end"), "Groupes de studios"),
-                    "categories": lire_blocs(t_categories.get("1.0", "end"), "Catégories"),
-                }
-                valider_config(nouveau)
-            except ValueError as erreur:
-                messagebox.showerror("Configuration invalide", str(erreur), parent=fenetre)
-                return
-            except SystemExit as erreur:  # valider_config signale ses erreurs ainsi
-                messagebox.showerror("Configuration invalide", str(erreur.code), parent=fenetre)
-                return
-            try:
-                fichier.write_text(json.dumps(nouveau, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            except OSError as erreur:
-                messagebox.showerror("Enregistrement impossible", str(erreur), parent=fenetre)
-                return
-            self.l_statut.config(text=f"Configuration enregistrée : {fichier.name}", fg=C["vert"])
-            fenetre.destroy()
-
-        BoutonNeon(pied, "RESTAURER L'EXEMPLE", lambda: remplir(modele), C["discret"], fond=C["fond"], police=self.f_gras).pack(side="left")
-        BoutonNeon(pied, "ENREGISTRER", enregistrer, C["vert"], fond=C["fond"], police=self.f_gras).pack(side="right")
-        BoutonNeon(pied, "ANNULER", fenetre.destroy, C["rose"], fond=C["fond"], police=self.f_gras).pack(side="right", padx=8)
-        fenetre.grab_set()
-
-    # -- Hallmark : petites séries
-    def _maj_resume_series(self) -> None:
-        n = len(self.series_programmation)
-        self.l_series.config(
-            text=f"{n} série(s) rangée(s) par seasonal programming" if n else "Toutes les séries vont dans Série/<nom>/",
-            fg=C["vert"] if n else C["discret"],
-        )
-
-    def dialogue_series(self) -> None:
-        hallmark = self.v_hallmark.get().strip()
-        if not hallmark or not Path(hallmark).is_file():
-            self.erreur("Indiquez d'abord le CSV Hallmark (champ du haut).")
-            return
-        csv = self._chemin_csv()
-        if not csv:
-            return
-        try:
-            from classer_hallmark import charger_hallmark, charger_series
-            catalogue = charger_series(Path(hallmark))
-            films_hallmark, _ = charger_hallmark(Path(hallmark))
-            _, lignes = lire_csv(csv)
-        except (Exception, SystemExit) as erreur:  # noqa: BLE001
-            self.erreur(f"Impossible de lire le CSV Hallmark ou l'inventaire :\n{erreur}")
-            return
-        # Séries dont au moins un film est dans l'inventaire (film identifié de façon sûre).
-        possedes: dict[str, set[str]] = {}
-        for ligne in lignes:
-            if ligne.get("type") != "fichier" or not est_video(Path(ligne.get("nom", ""))):
-                continue
-            if ligne.get("emplacement_origine") or not statut_utilisable(ligne.get("statut_imdb", "")):
-                continue
-            imdb_id = extraire_imdb_id(ligne.get("imdb_id", ""))
-            infos = films_hallmark.get(imdb_id)
-            if infos and infos["serie"]:
-                possedes.setdefault(infos["serie"], set()).add(imdb_id)
-        series = {
-            nom: {"films": catalogue.get(nom, {}).get("films", len(ids)), "possedes": len(ids),
-                  "programmations": catalogue.get(nom, {}).get("programmations", {})}
-            for nom, ids in possedes.items()
-        }
-        if not series:
-            self.erreur(
-                "Aucun film de série Hallmark trouvé dans votre inventaire.\n\n"
-                "Vérifiez que l'étape 2 (IMDb ID) est faite, que les films sont « automatique » ou « vérifié », "
-                "et que le CSV Hallmark contient bien leurs imdb_id."
-            )
-            return
-
-        fenetre = tk.Toplevel(self.racine)
-        fenetre.title("Petites séries")
-        fenetre.configure(bg=C["fond"])
-        fenetre.geometry("760x640")
-        fenetre.transient(self.racine)
-        tk.Label(fenetre, text="Petites séries : Série/ ou seasonal programming ?", bg=C["fond"], fg=C["mauve"], font=self.f_titre).pack(anchor="w", padx=16, pady=(14, 2))
-        tk.Label(
-            fenetre, bg=C["fond"], fg=C["discret"], font=self.f_ui, justify="left", anchor="w", wraplength=720,
-            text="Séries présentes dans VOTRE inventaire. Cochez celles dont les films doivent être rangés dans le dossier de leur seasonal programming "
-                 "(comme des films isolés). Les séries décochées restent dans Série/<nom de la série>/.",
-        ).pack(anchor="w", padx=16)
-
-        entete = tk.Frame(fenetre, bg=C["fond"])
-        entete.pack(fill="x", padx=16, pady=10)
-        tk.Label(entete, text="Séries de", bg=C["fond"], fg=C["texte"], font=self.f_ui).pack(side="left")
-        v_taille = tk.StringVar(value=str(self.taille_petite_serie))
-        champ = tk.Entry(entete, textvariable=v_taille, width=4, bg=C["panneau2"], fg=C["texte"], insertbackground=C["mauve"], relief="flat",
-                         font=self.f_ui, justify="center", highlightthickness=1, highlightbackground=C["ligne"], highlightcolor=C["mauve"])
-        champ.pack(side="left", padx=6, ipady=2)
-        tk.Label(entete, text="films ou moins (au total)", bg=C["fond"], fg=C["texte"], font=self.f_ui).pack(side="left")
-        l_compte = tk.Label(entete, text="", bg=C["fond"], fg=C["discret"], font=self.f_ui)
-        l_compte.pack(side="right")
-
-        zone = tk.Frame(fenetre, bg=C["panneau"], highlightthickness=1, highlightbackground=C["ligne"])
-        zone.pack(fill="both", expand=True, padx=16)
-        toile = tk.Canvas(zone, bg=C["panneau"], highlightthickness=0)
-        defilement = self.ttk.Scrollbar(zone, orient="vertical", command=toile.yview)
-        toile.configure(yscrollcommand=defilement.set)
-        defilement.pack(side="right", fill="y")
-        toile.pack(side="left", fill="both", expand=True)
-        liste = tk.Frame(toile, bg=C["panneau"])
-        fenetre_liste = toile.create_window((0, 0), window=liste, anchor="nw")
-        liste.bind("<Configure>", lambda _e: toile.configure(scrollregion=toile.bbox("all")))
-        toile.bind("<Configure>", lambda e: toile.itemconfigure(fenetre_liste, width=e.width))
-        def molette(e):
-            toile.yview_scroll(-1 if (e.num == 4 or e.delta > 0) else 1, "units")
-        for evenement in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            fenetre.bind(evenement, molette)
-
-        choix = {nom: tk.BooleanVar(value=nom in self.series_programmation) for nom in series}
-
-        def remplir(*_):
-            try:
-                maximum = max(1, int(v_taille.get()))
-            except ValueError:
-                return
-            for enfant in liste.winfo_children():
-                enfant.destroy()
-            petites = sorted((n for n, i in series.items() if i["films"] <= maximum), key=lambda n: (series[n]["films"], n.lower()))
-            for nom in petites:
-                infos = series[nom]
-                programmation = max(infos["programmations"], key=infos["programmations"].get) if infos["programmations"] else "aucune programmation : resterait dans Série/"
-                CaseNeon(liste, f"{nom}   ({infos['possedes']} chez vous · {infos['films']} au total)", choix[nom], self.f_ui,
-                         f"→ {programmation}").pack(anchor="w", padx=12, pady=4)
-            l_compte.config(text=f"{len(petites)} affichée(s) sur {len(series)} série(s) de votre inventaire")
-            self.petites_affichees = petites
-        v_taille.trace_add("write", remplir)
-        self.petites_affichees: list[str] = []
-        remplir()
-
-        def tout(etat: bool):
-            for nom in self.petites_affichees:
-                choix[nom].set(etat)
-
-        def enregistrer():
-            try:
-                self.taille_petite_serie = max(1, int(v_taille.get()))
-            except ValueError:
-                pass
-            visibles = set(self.petites_affichees)
-            self.series_programmation = sorted(n for n, v in choix.items() if v.get() and n in visibles)
-            self._maj_resume_series()
-            self._sauver_reglages()
-            fenetre.destroy()
-
-        pied = tk.Frame(fenetre, bg=C["fond"])
-        pied.pack(fill="x", padx=16, pady=12)
-        BoutonNeon(pied, "TOUT COCHER", lambda: tout(True), C["mauve"], fond=C["fond"], police=self.f_gras).pack(side="left")
-        BoutonNeon(pied, "TOUT DÉCOCHER", lambda: tout(False), C["discret"], fond=C["fond"], police=self.f_gras).pack(side="left", padx=8)
-        BoutonNeon(pied, "ENREGISTRER", enregistrer, C["vert"], fond=C["fond"], police=self.f_gras).pack(side="right")
-        BoutonNeon(pied, "ANNULER", fenetre.destroy, C["rose"], fond=C["fond"], police=self.f_gras).pack(side="right", padx=8)
-        fenetre.grab_set()
-
-    # -- Hallmark : préparation
-    def _chemins_hallmark(self) -> tuple[Path, Path, Path, Path] | None:
-        brut = self.v_hallmark_brut.get().strip()
-        if not brut or not Path(brut).is_file():
-            self.erreur("Indiquez le CSV Hallmark d'origine (champ de l'étape 5a).")
-            return None
-        brut = Path(brut)
-        enrichi = brut.with_name(brut.stem + "_enrichi.csv")
-        a_corriger = brut.with_name(brut.stem + "_a_corriger.csv")
-        base = enrichi.stem[: -len("_enrichi")] if enrichi.stem.endswith("_enrichi") else enrichi.stem
-        return brut, enrichi, a_corriger, enrichi.with_name(base + "_final.csv")
-
-    def _fichiers_imdb_prepa(self) -> tuple[Path, Path] | None:
-        dossier = Path(self.v_imdb.get().strip() or ".")
-        akas, basics = dossier / "title.akas.tsv.gz", dossier / "title.basics.tsv.gz"
-        if not akas.is_file() or not basics.is_file():
-            self.erreur(f"title.akas.tsv.gz et title.basics.tsv.gz doivent se trouver dans :\n{dossier}")
-            return None
-        return akas, basics
-
-    def act_enrichir(self) -> None:
-        chemins, imdb = self._chemins_hallmark(), self._fichiers_imdb_prepa()
-        if not chemins or not imdb:
-            return
-        brut, enrichi, a_corriger, _ = chemins
-
-        def apres() -> None:
-            if a_corriger.exists():
-                self._ecrire("Des cas ambigus sont à relire : corrigez la colonne imdb_id du fichier « _a_corriger », puis cliquez sur FUSIONNER.\n", "warn")
-            else:
-                self.v_hallmark.set(str(enrichi))
-                self._ecrire("Aucun cas à corriger : le CSV enrichi est prêt et a été sélectionné pour l'étape 5b.\n", "ok")
-
-        if a_corriger.exists():
-            a_corriger.unlink(missing_ok=True)  # évite de confondre avec un ancien fichier
-        self.lancer("prepa", "enrichir_hallmark_v3.py", [brut, imdb[0], "--basics", imdb[1]], suivi=self.suivi_generique, apres_succes=apres)
-
-    def act_ouvrir_a_corriger(self) -> None:
-        chemins = self._chemins_hallmark()
-        if chemins:
-            if chemins[2].is_file():
-                ouvrir_dans_systeme(chemins[2])
-            else:
-                self.erreur(f"Le fichier à corriger n'existe pas :\n{chemins[2]}\n\nLancez d'abord « Enrichir » (il n'est créé que s'il reste des cas ambigus).")
-
-    def act_fusionner(self) -> None:
-        chemins, imdb = self._chemins_hallmark(), self._fichiers_imdb_prepa()
-        if not chemins or not imdb:
-            return
-        _, enrichi, a_corriger, final = chemins
-        if not enrichi.is_file() or not a_corriger.is_file():
-            self.erreur("Il faut les deux fichiers « _enrichi » et « _a_corriger » : lancez d'abord « Enrichir ».")
-            return
-
-        def apres() -> None:
-            self.v_hallmark.set(str(final))
-            self._ecrire(f"CSV final sélectionné pour l'étape 5b : {final.name}\n", "ok")
-
-        self.lancer("prepa", "enrichir_hallmark_v3.py", ["fusionner", enrichi, a_corriger, "--akas", imdb[0]], suivi=self.suivi_generique, apres_succes=apres)
+    def suivi_generique(self, ligne: str) -> None:
+        pass
 
     # ---------------------------------------------------------------- tableau de bord
     def rafraichir_stats(self) -> None:
-        chemin = Path(self.v_csv.get().strip()) if self.v_csv.get().strip() else None
-        if not chemin or not chemin.is_file():
-            for tuile in self.tuiles.values():
-                tuile.config(text="-")
-            self.legendes["sures"].config(text="IDs sûrs")
+        csv = Path(self.v_csv.get().strip() or "x")
+        if not csv.is_file():
+            for etiquette in self.tuiles.values():
+                etiquette.config(text="-")
             return
         try:
-            colonnes, lignes = lire_csv(chemin)
-            videos = [
-                l for l in lignes
-                if l.get("type") == "fichier" and est_video(Path(l.get("nom", ""))) and not dans_corbeille(l.get("chemin_complet", ""))
-            ]
+            colonnes, lignes = lire_csv(csv)
+            videos = list(filter(est_film_a_traiter, lignes))
+            avec_statut = "statut_imdb" in colonnes
             sures = sum(1 for l in videos if statut_utilisable(l.get("statut_imdb", "")))
-            averifier = sum(1 for l in videos if normaliser(l.get("statut_imdb", "")) == "a verifier")
+            averifier = sum(1 for l in videos if l.get("statut_imdb") == "à vérifier")
             nontraites = sum(1 for l in videos if not l.get("statut_imdb", "").strip() and not l.get("imdb_id", "").strip())
-            ranges = sum(1 for l in videos if l.get("dossier_cible", "").strip() or l.get("dossier_studio", "").strip())
+            ranges = sum(1 for l in videos if l.get("dossier_classement", "").strip())
             try:
-                doublons = len(trouver_doublons(lignes))
+                doublons = len(trouver_doublons(lignes)) if avec_statut else "-"
             except KeyError:
-                doublons = 0
+                doublons = "-"
         except Exception:  # noqa: BLE001  (CSV ouvert ailleurs, mal formé...)
             return
-        pourcentage = f" {sures / len(videos):.0%}" if videos and "statut_imdb" in colonnes else ""
-        valeurs = {
-            "videos": str(len(videos)), "sures": str(sures),
-            "averifier": str(averifier), "nontraites": str(nontraites) if "statut_imdb" in colonnes else "-",
-            "doublons": str(doublons) if "statut_imdb" in colonnes else "-", "ranges": str(ranges),
-        }
-        for cle, texte in valeurs.items():
-            self.tuiles[cle].config(text=texte)
-        self.legendes["sures"].config(text=f"IDs sûrs{' · ' + pourcentage.strip() if pourcentage else ''}")
+        pourcentage = f" · {sures / len(videos):.0%}" if videos and avec_statut else ""
+        valeurs = {"videos": len(videos), "sures": sures, "averifier": averifier, "nontraites": nontraites if avec_statut else "-", "doublons": doublons, "ranges": ranges}
+        for cle, valeur in valeurs.items():
+            self.tuiles[cle].config(text=str(valeur))
+        self.legendes["sures"].config(text=f"IDs sûrs{pourcentage}")
 
 
 def main() -> None:
