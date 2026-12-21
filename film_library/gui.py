@@ -35,9 +35,10 @@ try:
         sync_classics,
     )
     from common import find_duplicates, is_film_row, read_csv, status_usable, write_csv
-    from gui_dialogs import AmbiguousDialog, CategoriesDialog, GroupsDialog, SmallSeriesDialog
+    from gui_dialogs import AmbiguousDialog, CategoriesDialog, GroupEditDialog, GroupsDialog, SmallSeriesDialog
     from gui_widgets import C, NeonButton, NeonCheck, ChoiceGroup, PathField, ProgressBar, TextField, blend, open_in_system, python_executable, style_ttk
-    from hallmark_list import LIST_NAME, HallmarkList
+    from tv_lists import SOURCES, TvList, list_path, load_lists
+    from tv_lookup import CACHE_NAME as SITES_CACHE, candidates, pending
     from i18n import LANGUAGES, get_language, set_language, tr
     from imdb_data import datasets_state
 except ImportError as error:
@@ -68,7 +69,7 @@ class Application:
         self.root = root
         root.title("Film Library")
         root.configure(bg=C["bg"])
-        root.geometry("1240x940")
+        root.geometry("1240x1010")
         root.minsize(1020, 700)
         try:  # sharp rendering on high-density Windows screens
             import ctypes
@@ -103,7 +104,7 @@ class Application:
         self.small_series_limit = int(settings.get("small_series_limit", 5))
         self.statuses = {key: settings.get("statuses", {}).get(key, "idle") for key, *_ in STEPS}
         self.histories: list[Path] = []
-        self.skip_hallmark_prompt = False
+        self.skip_lists_prompt = False
 
         # Classification settings: `self.config` is the content of classification.json.
         self.config: dict = {}
@@ -192,7 +193,7 @@ class Application:
         self.select_step(self.selected_step)
         self.refresh_stats()
         self._refresh_datasets_state()
-        self._refresh_hallmark_state()
+        self._refresh_lists_state()
 
     def _build_header(self) -> None:
         bar = tk.Frame(self.root, bg=C["bg"])
@@ -409,7 +410,7 @@ class Application:
         areas.columnconfigure(0, weight=1)
         self.standard_area, self.tv_area = tk.Frame(areas, bg=C["panel"]), tk.Frame(areas, bg=C["panel"])
         self.standard_area.grid(row=0, column=0, sticky="w")
-        self.tv_area.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        self.tv_area.grid(row=1, column=0, sticky="ew", pady=(4, 0))
 
         self.l_studios_summary = self._option_row(self.standard_area, "By studio", self.v_by_studio, "CHOOSE STUDIOS…", self.dialog_studios)
         self.l_genres_summary = self._option_row(self.standard_area, "By genre", self.v_by_genre, "CHOOSE CATEGORIES…", self.dialog_categories, ("AMBIGUOUS FILMS…", self.act_settle_ambiguous))
@@ -418,30 +419,43 @@ class Application:
 
         TextField(self.tv_area, tr("TV movies folder"), self.v_tv_folder, self.f_ui, width=18, label_width=24).pack(anchor="w", pady=2)
         row = tk.Frame(self.tv_area, bg=C["panel"])
-        row.pack(anchor="w", pady=2)
+        row.pack(anchor="w", pady=1)
         tk.Label(row, text=tr("Productions"), bg=C["panel"], fg=C["muted"], font=self.f_ui, width=24, anchor="w").pack(side="left")
         NeonButton(row, tr("CHOOSE PRODUCTIONS…"), self.dialog_productions, C["green"], font=self.f_bold).pack(side="left")
         self.l_productions_summary = tk.Label(row, text="", bg=C["panel"], fg=C["muted"], font=self.f_ui)
         self.l_productions_summary.pack(side="left", padx=10)
         row = tk.Frame(self.tv_area, bg=C["panel"])
-        row.pack(anchor="w", pady=2)
-        tk.Label(row, text=tr("Hallmark list"), bg=C["panel"], fg=C["muted"], font=self.f_ui, width=24, anchor="w").pack(side="left")
-        self.l_hallmark = tk.Label(row, text="", bg=C["panel"], fg=C["muted"], font=self.f_ui)
-        self.l_hallmark.pack(side="left")
-        buttons = tk.Frame(self.tv_area, bg=C["panel"])
-        buttons.pack(anchor="w", pady=(2, 2))
-        tk.Label(buttons, text="", width=24, bg=C["panel"]).pack(side="left")
-        for text, color, command in (("DOWNLOAD FROM WIKIPEDIA", C["mauve"], self.act_download_hallmark), ("CHOOSE A FILE…", C["pink"], self.act_choose_hallmark), ("SMALL SERIES…", C["green"], self.dialog_small_series)):
-            button = NeonButton(buttons, tr(text), command, color, font=self.f_bold)
-            button.pack(side="left", padx=(0, 10))
-            if text.startswith("DOWNLOAD"):
-                self.action_buttons.append(button)
-        self.l_series_summary = tk.Label(row, text="", bg=C["panel"], fg=C["muted"], font=self.f_ui)  # next to the Hallmark list state
-        self.l_series_summary.pack(side="left", padx=14)
+        row.pack(anchor="w", pady=1)
+        tk.Label(row, text=tr("Channel websites"), bg=C["panel"], fg=C["muted"], font=self.f_ui, width=24, anchor="w").pack(side="left")
+        button = NeonButton(row, tr("CHECK THE WEBSITES"), self.act_check_sites, C["mauve"], font=self.f_bold)
+        button.pack(side="left")
+        self.action_buttons.append(button)
+        NeonButton(row, tr("MAJOR STUDIOS…"), self.dialog_major_studios, C["green"], font=self.f_bold).pack(side="left", padx=10)
+        self.l_sites_summary = tk.Label(row, text="", bg=C["panel"], fg=C["muted"], font=self.f_ui)
+        self.l_sites_summary.pack(side="left")
+        row = tk.Frame(self.tv_area, bg=C["panel"])
+        row.pack(anchor="w", pady=1)
+        tk.Label(row, text=tr("Series"), bg=C["panel"], fg=C["muted"], font=self.f_ui, width=24, anchor="w").pack(side="left")
+        NeonButton(row, tr("SMALL SERIES…"), self.dialog_small_series, C["green"], font=self.f_bold).pack(side="left")
+        self.l_series_summary = tk.Label(row, text="", bg=C["panel"], fg=C["muted"], font=self.f_ui)
+        self.l_series_summary.pack(side="left", padx=10)
         self.other_folder_field = TextField(self.tv_area, tr("Other films go to folder"), self.v_tv_other, self.f_ui, width=18, help_text=tr("(empty = they stay where they are)"), label_width=24)
         self.other_folder_field.pack(anchor="w", pady=2)
 
-        tk.Frame(frame, bg=C["line"], height=1).pack(fill="x", pady=10)
+        tk.Frame(frame, bg=C["line"], height=1).pack(fill="x", pady=(10, 6))
+        tk.Label(frame, text=tr("Wikipedia lists (tell which films are Hallmark or Disney Channel movies)"), bg=C["panel"], fg=C["text"], font=self.f_bold).pack(anchor="w")
+        self.list_labels: dict[str, tk.Label] = {}
+        for source, label in (("hallmark", "Hallmark list"), ("disney", "Disney Channel list")):
+            row = tk.Frame(frame, bg=C["panel"])
+            row.pack(anchor="w", pady=1)
+            tk.Label(row, text=tr(label), bg=C["panel"], fg=C["muted"], font=self.f_ui, width=24, anchor="w").pack(side="left")
+            download = NeonButton(row, tr("DOWNLOAD FROM WIKIPEDIA"), lambda s=source: self.act_download_list(s), C["mauve"], font=self.f_bold)
+            download.pack(side="left")
+            self.action_buttons.append(download)
+            NeonButton(row, tr("CHOOSE A FILE…"), lambda s=source: self.act_choose_list(s), C["pink"], font=self.f_bold).pack(side="left", padx=10)
+            self.list_labels[source] = tk.Label(row, text="", bg=C["panel"], fg=C["muted"], font=self.f_ui)
+            self.list_labels[source].pack(side="left")
+        tk.Frame(frame, bg=C["line"], height=1).pack(fill="x", pady=(6, 8))
         PathField(frame, tr("Destination folder"), self.v_destination, "folder", self.f_ui, help_text=tr("Empty = the films folder.")).pack(fill="x", pady=(0, 4))
         self._check(frame, "Remove the folders left empty after the move", self.v_remove_empty)
         self._button_row(frame, [("PREVIEW", C["mauve"], lambda: self.act_organize(False)), ("APPLY", C["pink"], lambda: self.act_organize(True))])
@@ -549,54 +563,100 @@ class Application:
         n = len(c["tv_movies"]["series_by_programming"])
         self.l_series_summary.config(text=tr("{count} exception(s)", count=n) if n else tr("no exception"), fg=C["green"] if n else C["muted"])
 
-    # ---------------------------------------------------------------- Hallmark list
-    def _hallmark_path(self) -> Path | None:
+    # ---------------------------------------------------------------- Wikipedia lists and website checks
+    def _list_path(self, source: str) -> Path | None:
         csv = self._csv_path(must_exist=False, quiet=True)
-        configured = self.config["tv_movies"]["hallmark_list"]
-        return Path(configured) if configured else (csv.with_name(LIST_NAME) if csv else None)
+        return list_path(self.config, source, csv) if csv else None
 
-    def _refresh_hallmark_state(self) -> None:
-        if not hasattr(self, "l_hallmark") or not self.l_hallmark.winfo_exists():
+    def _refresh_lists_state(self) -> None:
+        if not hasattr(self, "list_labels") or not self.list_labels["hallmark"].winfo_exists():
             return
-        path = self._hallmark_path()
-        if path and path.is_file():
-            try:
-                count = len(HallmarkList.load(path))
-                age = (time.time() - path.stat().st_mtime) / 86400
-                self.l_hallmark.config(text=tr("{count} movies · {name} · updated {days} day(s) ago", count=count, name=path.name, days=f"{age:.0f}"), fg=C["green"])
-            except (ValueError, OSError) as error:
-                self.l_hallmark.config(text=str(error), fg=C["red"])
-        else:
-            self.l_hallmark.config(text=tr("none: Hallmark films will be sorted by genre"), fg=C["amber"])
+        for source, label in self.list_labels.items():
+            path = self._list_path(source)
+            if path and path.is_file():
+                try:
+                    count = len(TvList.load(path))
+                    age = (time.time() - path.stat().st_mtime) / 86400
+                    label.config(text=tr("{count} movies · {name} · updated {days} day(s) ago", count=count, name=path.name, days=f"{age:.0f}"), fg=C["green"])
+                except (ValueError, OSError) as error:
+                    label.config(text=str(error), fg=C["red"])
+            else:
+                label.config(text=tr("not downloaded"), fg=C["amber"])
+        self._refresh_sites_state()
 
-    def act_download_hallmark(self) -> None:
-        path = self._hallmark_path()
+    def _refresh_sites_state(self) -> None:
+        csv = self._csv_path(must_exist=False, quiet=True)
+        if not hasattr(self, "l_sites_summary") or not self.l_sites_summary.winfo_exists() or not csv or not csv.is_file():
+            return
+        try:
+            count = sum(1 for r in read_csv(csv)[1] if r.get("tv_production"))
+        except Exception:  # noqa: BLE001
+            return
+        self.l_sites_summary.config(text=tr("{count} film(s) identified", count=count) if count else "")
+
+    def act_download_list(self, source: str, after=None) -> None:
+        path = self._list_path(source)
         if path:
-            self.run("organize", "hallmark_list.py", ["fetch", "-o", path], tracker=self.track_progress(tr("Wikipedia pages")), rail=False, after_success=self._after_hallmark_download)
+            self.run("organize", "tv_lists.py", ["fetch", source, "-o", path], tracker=self.track_progress(tr("Wikipedia pages")), rail=False,
+                     after_success=lambda: (self._after_list_download(), after() if after else None))
 
-    def _after_hallmark_download(self) -> None:
-        self.skip_hallmark_prompt = False
-        self._refresh_hallmark_state()
+    def _after_list_download(self) -> None:
+        self.skip_lists_prompt = False
+        self._refresh_lists_state()
 
-    def act_choose_hallmark(self) -> None:
-        choice = filedialog.askopenfilename(title=tr("Hallmark list"), filetypes=[(tr("CSV files"), "*.csv"), (tr("All files"), "*.*")])
+    def act_choose_list(self, source: str) -> None:
+        choice = filedialog.askopenfilename(title=tr("Choose a file"), filetypes=[(tr("CSV files"), "*.csv"), (tr("All files"), "*.*")])
         if choice:
-            self.config["tv_movies"]["hallmark_list"] = choice
+            self.config["tv_movies"][f"{source}_list"] = choice
             self.save_config()
-            self._refresh_hallmark_state()
+            self._refresh_lists_state()
 
-    def _ensure_hallmark_list(self) -> bool:
-        """When TV movies are on and there is no Hallmark list: offer to download it. False = the user chose to download (try again after)."""
-        rules = self._rules()
-        path = self._hallmark_path()
-        if not rules or not rules.tv_active or not path or path.is_file() or self.skip_hallmark_prompt:
+    def _ensure_lists(self) -> bool:
+        """Offer to download the Wikipedia lists the current settings need. False = a download was started (try again after)."""
+        rules, csv = self._rules(), self._csv_path(must_exist=False, quiet=True)
+        if not rules or not csv or self.skip_lists_prompt:
             return True
-        if messagebox.askyesno(tr("No Hallmark list"), tr("There is no Hallmark list yet. With it, Hallmark films are sorted by seasonal programming and series.\n\n"
-                                                         "Yes: download it from Wikipedia now.\nNo: sort Hallmark films by genre.")):
-            self.act_download_hallmark()
+        needed = []
+        if rules.tv_active:
+            needed.append("hallmark")
+        if (rules.by_studio or rules.tv_active) and any(group == "Disney Channel" for group, _ in rules.studio_groups):
+            needed.append("disney")
+        missing = [source for source in needed if not list_path(self.config, source, csv).is_file()]
+        if not missing:
+            return True
+        names = ", ".join(tr(SOURCES[source]["production"]) for source in missing)
+        if messagebox.askyesno(tr("Wikipedia lists missing"), tr("These lists are not downloaded yet: {names}.\n\nWithout them, Hallmark films cannot be sorted by seasonal programming and series, and "
+                                                              "Disney Channel Original Movies cannot be told apart from other Disney films.\n\nYes: download them from Wikipedia now.\nNo: go on without.", names=names)):
+            first, rest = missing[0], missing[1:]
+            self.act_download_list(first, after=(lambda: self.act_download_list(rest[0])) if rest else None)
             return False
-        self.skip_hallmark_prompt = True
+        self.skip_lists_prompt = True
         return True
+
+    def act_check_sites(self) -> None:
+        csv, rules, rows = self._csv_path(), self._rules(), self._rows(("imdb_status",))
+        if not csv or not rules or rows is None:
+            return
+        todo = pending(candidates(rows, rules, load_lists(self.config, csv)), rules, csv.with_name(SITES_CACHE))
+        if not todo:
+            messagebox.showinfo(tr("Channel websites"), tr("Nothing to look up: every candidate film has already been checked."))
+            return
+        sites = ", ".join(urllib_host(url) for _, url in rules.site_checks)
+        if not messagebox.askyesno(tr("Check the channel websites"), tr(
+                "{count} film(s) may be Hallmark or Reel One TV movies. They will be looked up on {sites}, one request every 2 seconds (about {minutes} minute(s) in total; "
+                "at most 300 requests per run, so run it again if needed). Each answer is remembered: a film is never asked twice.\n\nContinue?",
+                count=len(todo), sites=sites, minutes=max(1, round(len(todo) * 2 * 2.3 / 60)))):
+            return
+        self.run("organize", "tv_lookup.py", ["check", csv], tracker=self.track_progress(tr("Films looked up")), rail=False, after_success=self._refresh_sites_state)
+
+    def dialog_major_studios(self) -> None:
+        if (rows := self._rows()) is None:
+            return
+
+        def done(group: dict) -> None:
+            self._apply_changes({"tv_movies": {**self.config["tv_movies"], "major_studios": group["studios"]}})
+        GroupEditDialog(self, None, tr("Major studios"), {"name": "-", "studios": self.config["tv_movies"]["major_studios"]}, statistics(rows)["studios"], done, name_editable=False,
+                        help_text=tr("Films of these studios are never looked up on the channel websites (they are not TV movies of the productions above). Select the studios to treat as major ones."))
 
     # ---------------------------------------------------------------- choice windows
     def _rows(self, required=("genres", "studio")) -> list[dict] | None:
@@ -662,13 +722,13 @@ class Application:
         CategoriesDialog(self, self.config, statistics(rows), rows, done)
 
     def dialog_small_series(self) -> None:
-        path = self._hallmark_path()
-        if not path or not path.is_file():
+        csv = self._csv_path()
+        hallmark = load_lists(self.config, csv).get("Hallmark") if csv else None
+        if hallmark is None:
             self._warn(tr("Download the Hallmark list first (button \"Download from Wikipedia\")."))
             return
         if (rows := self._rows(("imdb_id",))) is None:
             return
-        hallmark = HallmarkList.load(path)
         catalog, owned = hallmark.series_catalog(), {}
         for film in filter(is_film_row, rows):
             entry = hallmark.lookup(film)
@@ -809,14 +869,10 @@ class Application:
             return None
         try:
             rules = Rules(self.config)
-            hallmark = None
-            path = self._hallmark_path()
-            if rules.tv_active and path and path.is_file():
-                hallmark = HallmarkList.load(path)
             if (rows := self._rows()) is None:
                 return None
             sync_classics(rows, rules.classic_votes, rules.classic_rating)
-            return make_plan(rows, rules, Path(self.v_destination.get().strip() or library), hallmark, load_choices(csv.with_name(CHOICES_NAME)))
+            return make_plan(rows, rules, Path(self.v_destination.get().strip() or library), load_lists(self.config, csv), load_choices(csv.with_name(CHOICES_NAME)))
         except (ConfigError, ValueError) as error:
             self._warn(str(error))
             return None
@@ -828,12 +884,9 @@ class Application:
         if not self.config_editable:
             self._warn(tr("classification.json is unreadable: fix it (or delete it), then switch to another CSV or restart the interface."))
             return
-        if not self._ensure_hallmark_list():
+        if not self._ensure_lists():
             return
         arguments: list = ["run", csv, "--root", self.v_destination.get().strip() or library, "--library", library]
-        hallmark = self._hallmark_path()
-        if hallmark and hallmark.is_file():
-            arguments += ["--hallmark", hallmark]
         if self.v_remove_empty.get():
             arguments.append("--remove-empty-folders")
         if apply:
@@ -977,8 +1030,8 @@ class Application:
     def _csv_changed(self) -> None:
         self.load_config()
         self.refresh_stats()
-        self._refresh_hallmark_state()
-        self.skip_hallmark_prompt = False
+        self._refresh_lists_state()
+        self.skip_lists_prompt = False
 
     # ---------------------------------------------------------------- navigation and states
     def select_step(self, key: str) -> None:
@@ -1157,6 +1210,11 @@ class Application:
         self.refresh_stats()
         if hasattr(self, "history_list") and self.history_list.winfo_exists():
             self.refresh_histories()
+
+
+def urllib_host(url: str) -> str:
+    """"https://www.hallmarkchannel.com/{slug}" -> "hallmarkchannel.com"."""
+    return url.split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")
 
 
 def main() -> None:

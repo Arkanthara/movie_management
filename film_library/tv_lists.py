@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
-"""The list of Hallmark Channel original movies: download it from Wikipedia, keep it as a CSV, match it to your films.
+"""Lists of TV movies, downloaded from Wikipedia: Hallmark Channel original movies, Disney Channel original movies.
 
-Wikipedia has no single table: the article "List of Hallmark Channel Original Movies" is an overview,
-and the films themselves are listed in sub-pages by period ("(2000-2015)", "(2020s)"...). Every film
-carries a short code in brackets after its title, e.g. "Romance in the Air (SN)": the code tells which
-seasonal programming block it belongs to (SN = Summer Nights, CtC = Countdown to Christmas...).
+Why: the IMDb datasets and Wikidata often do not say that a film is a Hallmark film or a Disney Channel
+Original Movie (for instance the production companies of "High School Musical" are Salty Pictures and
+First Street Films; Disney Channel is only the network). Wikipedia lists them all.
 
-This script finds those pages through the Wikipedia API, reads their tables and writes
-hallmark_movies.csv with the columns:
+Wikipedia has no single table: "List of Hallmark Channel Original Movies" is an overview and the films are
+listed in sub-pages by period; every Hallmark film carries a short code in brackets after its title, e.g.
+"Romance in the Air (SN)": the code tells the seasonal programming block (SN = Summer Nights, CtC =
+Countdown to Christmas...). The pages are found through the Wikipedia API (redirects excluded).
+
+Being kind to Wikipedia: one request every 2 seconds, "Retry-After" obeyed, every page kept in a cache
+folder (so running the command again never downloads a page twice within a week), and if Wikipedia
+still says "too many requests" the command stops cleanly and keeps what it has: run it again a few
+minutes later, it continues where it stopped.
+
+Output CSV columns:
     year, title, series, seasonal_programming, programming_code, channel, original_airdate, imdb_id, source_page
-The file can be edited by hand. A CSV made by another tool works too as long as it has a "title" column
-(year, series and seasonal_programming are used when present, and imdb_id when you filled it).
-
-Films of your inventory are matched to the list by IMDb ID if the list has one, otherwise by title
-(English or French, from IMDb or from the file name) and year (+/- 1).
+The file can be edited by hand, and a CSV made by another tool works too as long as it has a "title" column.
+Films of your inventory are matched to a list by IMDb ID if the list has one, otherwise by title (English
+or French, from IMDb or from the file name) and year (+/- 1).
 
 Commands:
-    python hallmark_list.py fetch -o hallmark_movies.csv   download the list from Wikipedia
-    python hallmark_list.py info hallmark_movies.csv       summary of a list
+    python tv_lists.py fetch hallmark -o hallmark_movies.csv       download the Hallmark list
+    python tv_lists.py fetch disney -o disney_channel_movies.csv   download the Disney Channel list
+    python tv_lists.py info hallmark_movies.csv                    summary of a list
 
-Not all codes are known: unknown ones are reported at the end of "fetch" and kept in the
-programming_code column. Add them to PROGRAMMING_CODES below to name their programming block.
+Unknown Hallmark codes are reported: add them to PROGRAMMING_CODES below to name their programming block.
 """
 
 import argparse
@@ -28,22 +34,25 @@ import json
 import re
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections import Counter, defaultdict
 from html.parser import HTMLParser
 from pathlib import Path
 
 from common import extract_imdb_id, normalize, read_csv, write_csv
 from filename_parser import parse_filename
+from http_polite import PoliteClient, RateLimited, Unreachable
 
 API_URL = "https://en.wikipedia.org/w/api.php"
-USER_AGENT = "film-library-tools/1.0 (personal use; Python script)"
-PAGE_PREFIX = "List of Hallmark Channel Original Movies"
-LIST_NAME = "hallmark_movies.csv"
-LIST_COLUMNS = ["year", "title", "series", "seasonal_programming", "programming_code", "channel", "original_airdate", "imdb_id", "source_page"]
+CACHE_DAYS = 7
 YEAR_TOLERANCE = 1
+LIST_COLUMNS = ["year", "title", "series", "seasonal_programming", "programming_code", "channel", "original_airdate", "imdb_id", "source_page"]
+
+# The lists: key -> Wikipedia page prefix, name of the production it stands for, default file name.
+SOURCES = {
+    "hallmark": {"prefix": "List of Hallmark Channel Original Movies", "production": "Hallmark", "file": "hallmark_movies.csv"},
+    "disney": {"prefix": "List of Disney Channel original films", "production": "Disney Channel", "file": "disney_channel_movies.csv"},
+}
 
 # Code written after a title on Wikipedia -> name of the programming block (current names).
 # Add the codes you find in the "unknown codes" report.
@@ -207,40 +216,78 @@ def detect_series(title: str, series_names: list[str]) -> str:
 # Wikipedia
 # --------------------------------------------------------------------------
 
-class WikipediaUnavailable(Exception):
-    """Wikipedia cannot be reached (no Internet, blocked access...)."""
+class WikipediaStopped(Exception):
+    """Wikipedia limits the requests (or cannot be reached). What was downloaded is kept in the cache."""
 
 
-def _api(**params) -> dict:
-    url = f"{API_URL}?{urllib.parse.urlencode({**params, 'format': 'json', 'formatversion': 2})}"
-    last_error = None
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=60) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
-            last_error = error
-            time.sleep(3 * (attempt + 1))
-    raise WikipediaUnavailable(str(last_error))
+class PageCache:
+    """HTML of the downloaded pages, kept on disk so that a page is never downloaded twice within CACHE_DAYS."""
+
+    def __init__(self, folder: Path, refresh: bool = False):
+        self.folder, self.refresh = folder, refresh
+
+    def _file(self, title: str) -> Path:
+        return self.folder / (re.sub(r"[^A-Za-z0-9]+", "_", title).strip("_") + ".html")
+
+    def get(self, title: str) -> str | None:
+        file = self._file(title)
+        if not self.refresh and file.is_file() and time.time() - file.stat().st_mtime < CACHE_DAYS * 86400:
+            return file.read_text(encoding="utf-8")
+        return None
+
+    def put(self, title: str, html: str) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._file(title).write_text(html, encoding="utf-8")
 
 
-def fetch_list(log=print) -> tuple[list[dict], Counter]:
-    """Download every page of the list and return (movies, unknown codes with their number of films)."""
-    pages = [p["title"] for p in _api(action="query", list="allpages", apprefix=PAGE_PREFIX, aplimit=50).get("query", {}).get("allpages", [])]
-    if PAGE_PREFIX not in pages:
-        pages.insert(0, PAGE_PREFIX)
-    movies, series_names, seen = [], [], set()
-    for number, page in enumerate(pages, 1):
-        log(f"Reading Wikipedia page {number}/{len(pages)}: {page}")
-        print(f"PROGRESS {number}/{len(pages)}", flush=True)
-        html = _api(action="parse", page=page, prop="text", redirects=1).get("parse", {}).get("text", "")
-        page_movies, names = extract_movies(html, page)
-        series_names += names
-        for movie in page_movies:  # the same film can appear on the main page and on a period page
-            key = (normalize(movie["title"]), movie["year"])
-            if key not in seen:
-                seen.add(key)
-                movies.append(movie)
+def _api(client: PoliteClient, **params) -> dict:
+    """One Wikipedia API call. maxlag: Wikipedia asks bots to wait when its servers are busy."""
+    url = f"{API_URL}?{urllib.parse.urlencode({**params, 'format': 'json', 'formatversion': 2, 'maxlag': 5})}"
+    for _ in range(3):
+        response = client.request(url)
+        data = json.loads(response.body.decode("utf-8")) if response.body else {}
+        if data.get("error", {}).get("code") == "maxlag":  # servers busy: wait and try again
+            time.sleep(10)
+            continue
+        return data
+    raise RateLimited("Wikipedia servers are busy")
+
+
+def discover_pages(client: PoliteClient, prefix: str) -> list[str]:
+    """Titles of the real pages of a list (redirects such as "(2000-2013)" are excluded: they give the same content)."""
+    data = _api(client, action="query", list="allpages", apprefix=prefix, aplimit=50, apfilterredir="nonredirects")
+    pages = [p["title"] for p in data.get("query", {}).get("allpages", [])]
+    return pages or [prefix]
+
+
+def fetch_list(source: str, cache: PageCache, client: PoliteClient | None = None, log=print) -> tuple[list[dict], Counter]:
+    """Download (or read from the cache) every page of a list. Returns (movies, unknown programming codes)."""
+    spec = SOURCES[source]
+    client = client or PoliteClient(min_delay=2.0)
+    try:
+        pages = discover_pages(client, spec["prefix"])
+        if source == "hallmark" and spec["prefix"] not in pages:
+            pages.insert(0, spec["prefix"])  # the overview page also holds the table of series
+        movies, series_names, seen = [], [], set()
+        for number, page in enumerate(pages, 1):
+            html = cache.get(page)
+            origin = "cache" if html is not None else "Wikipedia"
+            log(f"Reading page {number}/{len(pages)}: {page} ({origin})")
+            print(f"PROGRESS {number}/{len(pages)}", flush=True)
+            if html is None:
+                html = _api(client, action="parse", page=page, prop="text", redirects=1).get("parse", {}).get("text", "")
+                cache.put(page, html)
+            page_movies, names = extract_movies(html, page)
+            series_names += names
+            for movie in page_movies:  # the same film can appear on the overview page and on a period page
+                key = (normalize(movie["title"]), movie["year"])
+                if key not in seen:
+                    seen.add(key)
+                    movies.append(movie)
+    except RateLimited as error:
+        raise WikipediaStopped(f"Wikipedia is limiting the requests ({error}). The pages already downloaded are kept: run the command again in a few minutes and it will continue.") from error
+    except Unreachable as error:
+        raise WikipediaStopped(f"Wikipedia cannot be reached ({error}).") from error
     for movie in movies:
         movie["series"] = detect_series(movie["title"], series_names)
     unknown = Counter(m["programming_code"] for m in movies if m["programming_code"] and not m["seasonal_programming"])
@@ -249,25 +296,25 @@ def fetch_list(log=print) -> tuple[list[dict], Counter]:
 
 
 # --------------------------------------------------------------------------
-# The list, and matching with the inventory
+# The lists, and matching with the inventory
 # --------------------------------------------------------------------------
 
-class HallmarkList:
-    """The Hallmark list loaded in memory, with the lookups used to classify films."""
+class TvList:
+    """A list loaded in memory, with the lookups used to classify films."""
 
-    def __init__(self, entries: list[dict]):
-        self.entries = entries
+    def __init__(self, entries: list[dict], production: str = ""):
+        self.entries, self.production = entries, production
         self.by_imdb = {extract_imdb_id(e.get("imdb_id", "")): e for e in entries if extract_imdb_id(e.get("imdb_id", ""))}
         self.by_title = defaultdict(list)
         for entry in entries:
             self.by_title[normalize(entry["title"])].append(entry)
 
     @classmethod
-    def load(cls, path: Path) -> "HallmarkList":
+    def load(cls, path: Path, production: str = "") -> "TvList":
         columns, rows = read_csv(path)
         if "title" not in columns:
             raise ValueError(f'{path.name}: a "title" column is required.')
-        return cls([{c: row.get(c, "") for c in LIST_COLUMNS + ["notes"] if c in row} | {"title": row["title"].strip()} for row in rows if row["title"].strip()])
+        return cls([{c: row.get(c, "") for c in LIST_COLUMNS + ["notes"] if c in row} | {"title": row["title"].strip()} for row in rows if row["title"].strip()], production)
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -283,7 +330,7 @@ class HallmarkList:
         if year:
             exact = [e for e in candidates if str(e.get("year", "")) == str(year)]
             near = [e for e in candidates if str(e.get("year", "")).isdigit() and abs(int(e["year"]) - year) <= YEAR_TOLERANCE]
-            candidates = exact or near or ([e for e in candidates if not str(e.get("year", "")).isdigit()])
+            candidates = exact or near or [e for e in candidates if not str(e.get("year", "")).isdigit()]
         candidates = list(candidates)
         return candidates[0] if len(candidates) == 1 or (candidates and len({e.get("seasonal_programming") for e in candidates}) == 1) else None
 
@@ -299,35 +346,52 @@ class HallmarkList:
         return series
 
 
+def list_path(config: dict, source: str, inventory: Path) -> Path:
+    """File of a list: the path set in the configuration, else the default file name next to the inventory."""
+    configured = config["tv_movies"].get(f"{source}_list", "")
+    return Path(configured) if configured else inventory.with_name(SOURCES[source]["file"])
+
+
+def load_lists(config: dict, inventory: Path) -> dict[str, "TvList"]:
+    """{production name: list} for every list file that exists (Hallmark first)."""
+    lists = {}
+    for source, spec in SOURCES.items():
+        path = list_path(config, source, inventory)
+        if path.is_file():
+            lists[spec["production"]] = TvList.load(path, spec["production"])
+    return lists
+
+
 def save_list(path: Path, movies: list[dict]) -> None:
     write_csv(path, LIST_COLUMNS, movies)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Download the Hallmark movie list from Wikipedia, or summarise a list.")
+    parser = argparse.ArgumentParser(description="Download TV movie lists from Wikipedia, or summarise a list.")
     commands = parser.add_subparsers(dest="command", required=True)
-    fetch = commands.add_parser("fetch", help="Download the list from Wikipedia")
-    fetch.add_argument("-o", "--output", type=Path, default=Path(LIST_NAME), help=f"Output CSV (default: {LIST_NAME})")
+    fetch = commands.add_parser("fetch", help="Download a list from Wikipedia")
+    fetch.add_argument("source", choices=list(SOURCES))
+    fetch.add_argument("-o", "--output", type=Path, default=None, help="Output CSV (default: the usual file name in the current folder)")
+    fetch.add_argument("--refresh", action="store_true", help=f"Ignore the page cache (pages are kept {CACHE_DAYS} days)")
     info = commands.add_parser("info", help="Summary of a list")
     info.add_argument("file", type=Path)
     args = parser.parse_args()
 
     if args.command == "fetch":
+        output = args.output or Path(SOURCES[args.source]["file"])
         try:
-            movies, unknown = fetch_list()
-        except WikipediaUnavailable as error:
-            sys.exit(f"Error: Wikipedia cannot be reached ({error}).")
+            movies, unknown = fetch_list(args.source, PageCache(output.with_name(output.stem + "_pages"), args.refresh))
+        except WikipediaStopped as error:
+            sys.exit(f"Error: {error}")
         if not movies:
             sys.exit("Error: no movie found: the structure of the Wikipedia pages may have changed.")
-        save_list(args.output, movies)
-        with_programming = sum(1 for m in movies if m["seasonal_programming"])
-        print(f"\n{len(movies)} movies written to {args.output} ({with_programming} with a seasonal programming, {sum(1 for m in movies if m['series'])} in a series).")
+        save_list(output, movies)
+        print(f"\n{len(movies)} movies written to {output}" + (f" ({sum(1 for m in movies if m['seasonal_programming'])} with a seasonal programming, {sum(1 for m in movies if m['series'])} in a series)." if args.source == "hallmark" else "."))
         if unknown:
-            print("Unknown programming codes (add them to PROGRAMMING_CODES in hallmark_list.py): " + ", ".join(f"{c} ({n})" for c, n in unknown.most_common()))
+            print("Unknown programming codes (add them to PROGRAMMING_CODES in tv_lists.py): " + ", ".join(f"{c} ({n})" for c, n in unknown.most_common()))
     else:
-        entries = HallmarkList.load(args.file)
-        print(f"{len(entries)} movies; {len(entries.series_catalog())} series; "
-              f"programmings: {dict(Counter(e.get('seasonal_programming', '') or '-' for e in entries.entries).most_common(12))}")
+        tv_list = TvList.load(args.file)
+        print(f"{len(tv_list)} movies; {len(tv_list.series_catalog())} series; programmings: {dict(Counter(e.get('seasonal_programming', '') or '-' for e in tv_list.entries).most_common(12))}")
 
 
 if __name__ == "__main__":

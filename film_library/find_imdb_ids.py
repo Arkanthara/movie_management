@@ -3,7 +3,7 @@
 
 Columns added to the inventory:
     imdb_id, imdb_status, previous_imdb_id, reason, other_candidates, episode,
-    title_fr, title_en, year, genres, rating, votes, studio
+    title_fr, title_en, year, imdb_type, genres, rating, votes, studio
 
 The imdb_status column is:
     - "automatic": a single film matches, the ID is considered sure;
@@ -45,9 +45,9 @@ from studios import CACHE_NAME, LOCAL_NAME, find_studios
 CONFIRMATION_WORDS = {"ok", "yes", "oui", "verified", "verifie", "valid", "valide"}
 
 SEARCH_COLUMNS = ["imdb_id", "imdb_status", "previous_imdb_id", "reason", "other_candidates"]
-RECORD_COLUMNS = ["title_fr", "title_en", "year", "genres", "rating", "votes"]
+RECORD_COLUMNS = ["title_fr", "title_en", "year", "imdb_type", "genres", "rating", "votes"]
 ALL_COLUMNS = SEARCH_COLUMNS + ["episode"] + RECORD_COLUMNS + ["studio"]
-LATE_COLUMNS = {"genres", "rating", "votes"}  # added after the first version: filled without redoing the titles
+LATE_COLUMNS = {"genres", "rating", "votes", "imdb_type"}  # added after the first version: filled without redoing the titles
 
 
 def mark_verified(film: dict, imdb_id: str) -> None:
@@ -106,18 +106,18 @@ def fill_records(films: list[dict], folder: Path, titles: bool = True) -> None:
         record = records.get(film["imdb_id"])
         if record is None:
             print(f"Warning: {film['imdb_id']} not found in the IMDb datasets ({film['name']})", file=sys.stderr)
-            record = {"primary": "", "year": "", "fr": None, "en": None, "genres": "", "rating": "", "votes": ""}
-        film.update(genres=record["genres"], rating=record["rating"], votes=record["votes"])
+            record = {"primary": "", "year": "", "fr": None, "en": None, "genres": "", "rating": "", "votes": "", "type": ""}
+        film.update(genres=record["genres"], rating=record["rating"], votes=record["votes"], imdb_type=record.get("type", ""))
         if titles:
             film.update(title_fr=record["fr"] or "", title_en=record["en"] or record["primary"], year=record["year"])
 
 
-def fill_studios(films: list[dict], csv_file: Path, redo_empty: bool = False) -> None:
+def fill_studios(films: list[dict], csv_file: Path, redo_empty: bool = False, refresh_all: bool = False) -> None:
     """Fill the studio column of the films that have an IMDb ID (Wikidata + cache + local file)."""
     ids = {extract_imdb_id(film["imdb_id"]) for film in films} - {""}
     if not ids:
         return
-    studios = find_studios(ids, csv_file.with_name(CACHE_NAME), csv_file.with_name(LOCAL_NAME), redo_empty)
+    studios = find_studios(ids, csv_file.with_name(CACHE_NAME), csv_file.with_name(LOCAL_NAME), redo_empty, refresh_all)
     for film in films:
         imdb_id = extract_imdb_id(film["imdb_id"])
         if imdb_id in studios:  # absent = Wikidata unreachable: the cell is left as it is
@@ -132,6 +132,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--no-name-search", action="store_true", help="Disable the fallback search inside the file name (faster)")
     parser.add_argument("--no-studio", action="store_true", help="Do not look up the production company (no Internet access)")
     parser.add_argument("--redo-studios", action="store_true", help="Ask Wikidata again for the films for which no studio had been found")
+    parser.add_argument("--refresh-studios", action="store_true", help="Ask Wikidata again for every film (to get the TV networks added in a later version)")
     return parser.parse_args()
 
 
@@ -183,7 +184,7 @@ def main() -> None:
         for film in films:
             if id(film) in changed:
                 film["studio"] = ""
-        fill_studios([f for f in films if f["imdb_id"] and (not f["studio"] or args.redo_studios)], args.inventory, redo_empty=args.redo_studios)
+        fill_studios([f for f in films if f["imdb_id"] and (not f["studio"] or args.redo_studios or args.refresh_studios)], args.inventory, redo_empty=args.redo_studios, refresh_all=args.refresh_studios)
 
     write_csv(args.inventory, columns, rows)
 

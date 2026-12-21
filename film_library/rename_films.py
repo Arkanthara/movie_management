@@ -8,6 +8,9 @@ For a TV episode the number is added after the year: Le coeur a ses raisons (202
 Input: the inventory completed by find_imdb_ids.py. Only films whose imdb_status is "automatic" or
 "verified" are renamed; those still "to check" are left alone.
 
+The French title comes first, except for a film whose audio is English with no French track: it is named
+"English title - French title (year) [en]" (ENGLISH_FIRST_IF_NO_FRENCH_AUDIO in common.py).
+
 Titles and year come from the inventory (title_fr, title_en, year), audio languages from audio_languages
 and subtitles from subtitles. A [..] part is omitted when no tracked language (fr, en, de) is present.
 The subtitle tag ("SUB") can be changed with SUBTITLE_TAG in common.py.

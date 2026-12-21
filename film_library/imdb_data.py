@@ -155,7 +155,7 @@ def load_index(folder: Path, searched_titles: set[str]) -> Index:
 
 
 def load_records(folder: Path, ids: set[str], with_titles: bool = True) -> dict[str, dict]:
-    """{imdb_id: {primary, year, fr, en, genres, rating, votes}} for the requested IDs.
+    """{imdb_id: {primary, year, type, fr, en, genres, rating, votes}} for the requested IDs.
 
     with_titles=False skips title.akas (the longest): enough to complete genres, rating and votes.
     "fr" and "en" are None when IMDb has no title for that language.
@@ -166,7 +166,7 @@ def load_records(folder: Path, ids: set[str], with_titles: bool = True) -> dict[
         if row["tconst"] in ids:
             records[row["tconst"]] = {
                 "primary": row["primaryTitle"], "year": row["startYear"] if row["startYear"].isdigit() else "",
-                "fr": None, "en": None, "genres": format_genres(row["genres"]), "rating": "", "votes": "",
+                "fr": None, "en": None, "genres": format_genres(row["genres"]), "rating": "", "votes": "", "type": row["titleType"],
             }
 
     print("Reading ratings (title.ratings)...")

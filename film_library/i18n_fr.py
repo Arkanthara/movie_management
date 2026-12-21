@@ -129,7 +129,7 @@ FRENCH = {
     "Groups (the order is the priority)": "Groupes (l'ordre est la priorité)", "Group": "Groupe", "Group name": "Nom du groupe", "Only studios with at least": "Seulement les studios d'au moins",
     "Name the group, then select the studios it gathers (Ctrl or Shift to select several). A film belongs to the group when one of its studios contains one of these names as whole words.":
         "Nommez le groupe, puis sélectionnez les studios qu'il regroupe (Ctrl ou Maj pour en choisir plusieurs). Un film appartient au groupe quand l'un de ses studios contient l'un de ces noms en mots entiers.",
-    "Give the group a name and select at least one studio.": "Donnez un nom au groupe et sélectionnez au moins un studio.",
+    
     # --- dialogs: categories
     "Genre categories": "Catégories de genres", "My categories": "Mes catégories", "Folder": "Dossier", "Genres": "Genres", "Match": "Correspondance", "Priority": "Priorité", "all of": "tous", "any of": "l'un des",
     "A film goes to the matching category of strongest priority (1 = strongest). If several categories share it, the film is ambiguous and you choose. The list order only matters when you ask to take the first category in case of ambiguity. On the right: the genres of YOUR inventory (double-click to make a category).":
@@ -155,6 +155,20 @@ FRENCH = {
         "Séries présentes dans VOTRE inventaire. Cochez celles dont les films doivent aller dans le dossier de leur programmation saisonnière (comme des films isolés). Les séries décochées restent dans Series/<nom de la série>/.",
     "Series of": "Séries de", "films or fewer (in total)": "films ou moins (au total)", "TICK ALL": "TOUT COCHER", "UNTICK ALL": "TOUT DÉCOCHER", "no programming: would stay in Series/": "aucune programmation : resterait dans Series/",
     "{name}   ({owned} in your library · {total} in total)": "{name}   ({owned} chez vous · {total} au total)", "{shown} shown out of {total} series of your inventory": "{shown} affichée(s) sur {total} série(s) de votre inventaire",
+    # --- Disney Channel list, channel websites, major studios
+    "CHECK THE WEBSITES": "VÉRIFIER LES SITES", "Channel websites": "Sites des chaînes", "Check the channel websites": "Vérifier les sites des chaînes", "Choose a file": "Choisir un fichier",
+    "Disney Channel list": "Liste Disney Channel", "Films looked up": "Films vérifiés", "Give the group a name.": "Donnez un nom au groupe.", "MAJOR STUDIOS…": "GRANDS STUDIOS…", "Major studios": "Grands studios",
+    "Films of these studios are never looked up on the channel websites (they are not TV movies of the productions above). Select the studios to treat as major ones.":
+        "Les films de ces studios ne sont jamais cherchés sur les sites des chaînes (ce ne sont pas des téléfilms des productions ci-dessus). Sélectionnez les studios à traiter comme de grands studios.",
+    "Name the group, then select the studios it gathers (Ctrl or Shift to select several). A film belongs to the group when one of its studios contains one of these names as whole words. The name of the group counts as a keyword too, so a group can even be left without any studio.":
+        "Nommez le groupe, puis sélectionnez les studios qu'il regroupe (Ctrl ou Maj pour en choisir plusieurs). Un film appartient au groupe quand l'un de ses studios contient l'un de ces noms en mots entiers. Le nom du groupe compte aussi comme mot-clé : un groupe peut donc rester sans aucun studio.",
+    "Nothing to look up: every candidate film has already been checked.": "Rien à vérifier : tous les films candidats ont déjà été vérifiés.", "Series": "Séries",
+    "These lists are not downloaded yet: {names}.\n\nWithout them, Hallmark films cannot be sorted by seasonal programming and series, and Disney Channel Original Movies cannot be told apart from other Disney films.\n\nYes: download them from Wikipedia now.\nNo: go on without.":
+        "Ces listes ne sont pas encore téléchargées : {names}.\n\nSans elles, les films Hallmark ne peuvent pas être classés par programmation saisonnière et par série, et les Disney Channel Original Movies ne peuvent pas être distingués des autres films Disney.\n\nOui : les télécharger depuis Wikipédia maintenant.\nNon : continuer sans.",
+    "Wikipedia lists (tell which films are Hallmark or Disney Channel movies)": "Listes Wikipédia (indiquent quels films sont des films Hallmark ou Disney Channel)", "Wikipedia lists missing": "Listes Wikipédia manquantes",
+    "not downloaded": "non téléchargée", "{count} film(s) identified": "{count} film(s) identifié(s)",
+    "{count} film(s) may be Hallmark or Reel One TV movies. They will be looked up on {sites}, one request every 2 seconds (about {minutes} minute(s) in total; at most 300 requests per run, so run it again if needed). Each answer is remembered: a film is never asked twice.\n\nContinue?":
+        "{count} film(s) pourraient être des téléfilms Hallmark ou Reel One. Ils seront cherchés sur {sites}, une requête toutes les 2 secondes (environ {minutes} minute(s) au total ; 300 requêtes au maximum par lancement, relancez au besoin). Chaque réponse est mémorisée : un film n'est jamais demandé deux fois.\n\nContinuer ?",
     # --- genres
     "Action": "Action", "Adult": "Adulte", "Adventure": "Aventure", "Animation": "Animation", "Biography": "Biographie", "Comedy": "Comédie", "Crime": "Policier", "Documentary": "Documentaire",
     "Drama": "Drame", "Family": "Famille", "Fantasy": "Fantastique", "Film-Noir": "Film noir", "Game-Show": "Jeu télévisé", "History": "Histoire", "Horror": "Horreur", "Music": "Musique",

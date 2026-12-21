@@ -12,6 +12,11 @@ TV movie layout:  <TV Movies>/<Production>/<Seasonal programming>/        Hallma
                   <TV Movies>/<Production>/Series/<Series name>/          Hallmark films of a series
                   <TV Movies>/<Production>/<Category>/                    all the others (sorted by genre)
 
+Where a film comes from is decided from several sources, in this order: the Wikipedia lists (Hallmark list, Disney
+Channel list), the result of the website checks (tv_lookup.py: hallmarkchannel.com first, then studiotf1america.com),
+then the studio column (Wikidata). A list or a website match counts as an extra "studio" of the film
+("Hallmark", "Disney Channel", "Reel One Entertainment").
+
 Categories have a PRIORITY (1 = strongest). A film goes to the matching category of strongest priority;
 if several categories share that priority the film is "ambiguous" and the user chooses.
 """
@@ -30,11 +35,23 @@ CHOICES_NAME = "classification_choices.json"
 SERIES_FOLDER_TV = "Series"
 HALLMARK = "Hallmark"
 
+MAJOR_STUDIOS = [  # films of these studios are not looked up on the TV channel websites
+    "Universal", "Warner Bros", "Walt Disney", "Disney", "Paramount", "Sony", "Columbia", "20th Century", "Twentieth Century", "Fox",
+    "Metro-Goldwyn-Mayer", "MGM", "Lionsgate", "DreamWorks", "Pixar", "Marvel", "Lucasfilm", "Netflix", "Amazon", "Apple", "Miramax",
+    "New Line", "TriStar", "Touchstone", "Focus Features", "Illumination", "Legendary", "HBO", "Orion", "Castle Rock", "Amblin",
+]
+SITE_CHECKS = [  # tried in this order: the first site that knows the film decides (Hallmark before Reel One)
+    {"production": "Hallmark", "url": "https://www.hallmarkchannel.com/{slug}"},
+    {"production": "Reel One Entertainment", "url": "https://www.studiotf1america.com/programming/{slug}/"},
+]
+
 DEFAULTS = {
+    "config_version": 2,
     "mode": "standard",
     "by_studio": False,
     "by_genre": True,
     "studio_groups": [
+        {"name": "Disney Channel", "studios": ["Disney Channel"]},   # more specific than "Disney": wins automatically
         {"name": "Disney", "studios": ["Disney", "Pixar", "Marvel Studios", "Lucasfilm"]},
         {"name": "DreamWorks", "studios": ["DreamWorks"]},
         {"name": "Warner Bros", "studios": ["Warner Bros", "New Line Cinema"]},
@@ -70,6 +87,9 @@ DEFAULTS = {
             {"name": "Johnson Production Group", "studios": ["Johnson Production Group"]},
         ],
         "hallmark_list": "",                   # path of the Hallmark list (default: hallmark_movies.csv next to the inventory)
+        "disney_list": "",                     # path of the Disney Channel list (default: disney_channel_movies.csv)
+        "major_studios": MAJOR_STUDIOS,
+        "site_checks": SITE_CHECKS,
         "series_by_programming": [],           # small series sorted by programming instead of Series/<name>
         "other_folder": "",                    # tv_movies mode: other films go here ("" = they stay where they are)
     },
@@ -103,6 +123,10 @@ def merge_defaults(raw: dict) -> dict:
             config[key].update(value)
         else:
             config[key] = value
+    if raw.get("config_version", 1) < 2:  # older file: add the "Disney Channel" group (it must come with the Disney Channel list)
+        if not any(normalize(g.get("name", "")) == "disney channel" for g in config["studio_groups"]):
+            config["studio_groups"].insert(0, {"name": "Disney Channel", "studios": ["Disney Channel"]})
+        config["config_version"] = 2
     return config
 
 
@@ -161,6 +185,12 @@ class Rules:
                 raise ConfigError(f'"{key}" must be a text.')
 
         self.studio_groups = self._groups(c["studio_groups"], "Studio group")
+        self.major_keys = {normalize(s) for s in c["tv_movies"]["major_studios"]} - {""}
+        self.site_checks = []
+        for check in c["tv_movies"]["site_checks"]:
+            if "{slug}" not in check.get("url", "") or not check.get("production"):
+                raise ConfigError('Every site check needs a "production" and a "url" containing {slug}.')
+            self.site_checks.append((check["production"], check["url"]))
         self.productions = self._groups(c["tv_movies"]["productions"], "TV production")
         self.categories: list[dict] = []
         for category in c["categories"]:
@@ -214,19 +244,30 @@ class Rules:
 
     # -- studios
     @staticmethod
-    def _group_of(groups: list[tuple[str, set[str]]], studios: list[str]) -> str | None:
-        """First group with a name that appears (as whole words) in one of the studios of the film."""
+    def _group_of(groups: list[tuple[str, set[str]]], studios: list[str], most_specific: bool) -> str | None:
+        """Group with a name that appears (as whole words) in one of the studios of the film.
+
+        most_specific=True: the group with the longest matching name wins, wherever it is in the list (so
+        "Disney Channel" beats "Disney"). Otherwise the first group of the list wins (the order is the priority).
+        """
         names = [f" {normalize(s)} " for s in studios]
+        best, best_length = None, 0
         for group, keys in groups:
-            if any(f" {k} " in name for k in keys for name in names):
-                return group
-        return None
+            length = max((len(k) for k in keys if any(f" {k} " in name for name in names)), default=0)
+            if length and (best is None or (most_specific and length > best_length)):
+                best, best_length = group, length
+        return best
 
     def studio_group(self, studios: list[str]) -> str | None:
-        return self._group_of(self.studio_groups, studios)
+        return self._group_of(self.studio_groups, studios, most_specific=True)
 
     def production(self, studios: list[str]) -> str | None:
-        return self._group_of(self.productions, studios)
+        return self._group_of(self.productions, studios, most_specific=False)
+
+    def is_major(self, studios: list[str]) -> bool:
+        """True if one of the studios is a major one (Universal, Warner Bros, Disney...)."""
+        names = [f" {normalize(s)} " for s in studios]
+        return any(f" {k} " in name for k in self.major_keys for name in names)
 
     # -- genres
     def film_genres(self, film: dict) -> frozenset[str]:
@@ -347,13 +388,12 @@ def _category(film: dict, rules: Rules, choices: dict) -> tuple[str | None, Ambi
     return None, Ambiguous(film, film.get("genres", ""), signature, possible)
 
 
-def _standard_folder(film: dict, rules: Rules, choices: dict) -> tuple[Path | None, str, Ambiguous | None]:
+def _standard_folder(film: dict, studios: list[str], rules: Rules, choices: dict) -> tuple[Path | None, str, Ambiguous | None]:
     """(folder, reason if none, ambiguous film). Reasons: other_studio, ambiguous, not_concerned."""
     if not (rules.by_studio or rules.by_genre):
         return None, "not_concerned", None
     parts = []
     if rules.by_studio:
-        studios, _ = separate_studios(film.get("studio", ""))
         group = rules.studio_group(studios) if studios else None
         if group:
             parts.append(group)
@@ -385,14 +425,25 @@ def _tv_folder(film: dict, production: str, entry: dict | None, rules: Rules, ch
     return (base / category if category else None), ambiguous
 
 
-def make_plan(rows: list[dict], rules: Rules, root: Path, hallmark=None, choices: dict | None = None) -> Plan:
+def film_studios(film: dict, lists: dict) -> tuple[list[str], dict]:
+    """Studios of a film, as used for classification, and its entries in the Wikipedia lists.
+
+    The studios are, in this order: the lists the film is in ("Hallmark", "Disney Channel"), the production found by
+    the website checks (tv_production column), then the studio column. Returns (studios, {list name: entry}).
+    """
+    entries = {name: entry for name, tv_list in lists.items() if (entry := tv_list.lookup(film))}
+    checked = [film["tv_production"]] if film.get("tv_production") else []
+    return list(entries) + checked + separate_studios(film.get("studio", ""))[0], entries
+
+
+def make_plan(rows: list[dict], rules: Rules, root: Path, lists: dict | None = None, choices: dict | None = None) -> Plan:
     """Compute the move of every film of the inventory. Touches no file.
 
-    `hallmark` is a hallmark_list.HallmarkList (or None). Also fills the classification_folder column of
-    the rows concerned (in memory).
+    `lists` is {production name: tv_lists.TvList} (Hallmark, Disney Channel), or None. Also fills the
+    classification_folder column of the rows concerned (in memory).
     """
     rules.verify_ready()
-    choices = choices or {"films": {}, "groups": {}}
+    choices, lists = choices or {"films": {}, "groups": {}}, lists or {}
     plan, reserved = Plan(), set()
 
     def add(film: dict, target: Path) -> None:
@@ -417,13 +468,11 @@ def make_plan(rows: list[dict], rules: Rules, root: Path, hallmark=None, choices
             plan.counters["waiting"] += 1
             continue
 
-        production, entry = None, None
-        if rules.tv_active:
-            entry = hallmark.lookup(film) if hallmark else None
-            production = HALLMARK if entry else rules.production(separate_studios(film.get("studio", ""))[0])
+        studios, entries = film_studios(film, lists)
+        production = rules.production(studios) if rules.tv_active else None
         if production:
             plan.counters["tv_movies"] += 1
-            target, ambiguous = _tv_folder(film, production, entry, rules, choices)
+            target, ambiguous = _tv_folder(film, production, entries.get(production), rules, choices)
             if ambiguous:
                 plan.ambiguous.append(ambiguous)
                 plan.counters["ambiguous"] += 1
@@ -434,7 +483,7 @@ def make_plan(rows: list[dict], rules: Rules, root: Path, hallmark=None, choices
             if rules.tv_other_folder:
                 add(film, Path(rules.tv_other_folder))
         else:
-            target, reason, ambiguous = _standard_folder(film, rules, choices)
+            target, reason, ambiguous = _standard_folder(film, studios, rules, choices)
             if ambiguous:
                 plan.ambiguous.append(ambiguous)
             if target is None:

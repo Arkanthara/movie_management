@@ -88,16 +88,18 @@ def genre_label(genre: str) -> str:
 class GroupEditDialog(Dialog):
     """Create or edit one group: a name and the studios it gathers (chosen from the studios of the inventory)."""
 
-    def __init__(self, app, parent, title: str, group: dict | None, studio_counts: Counter, callback):
-        super().__init__(app, title, tr("Name the group, then select the studios it gathers (Ctrl or Shift to select several). A film belongs to the group "
-                                        "when one of its studios contains one of these names as whole words."),
+    def __init__(self, app, parent, title: str, group: dict | None, studio_counts: Counter, callback, name_editable: bool = True, help_text: str = ""):
+        super().__init__(app, title, help_text or tr("Name the group, then select the studios it gathers (Ctrl or Shift to select several). A film belongs to the group "
+                                                     "when one of its studios contains one of these names as whole words. The name of the group counts as a keyword too, "
+                                                     "so a group can even be left without any studio."),
                          size="640x640", minimum=(560, 520), parent=parent, save_label="OK")
-        self.counts, self.callback = studio_counts, callback
+        self.counts, self.callback, self.name_editable = studio_counts, callback, name_editable
         self.selected: set[str] = set((group or {}).get("studios", []))
         self.shown: list[str] = []
         self.v_name = tk.StringVar(value=(group or {}).get("name", ""))
         self.v_min = tk.StringVar(value="1")
-        TextField(self.body, tr("Group name"), self.v_name, app.f_ui, width=30, bg=C["bg"]).pack(anchor="w")
+        if name_editable:
+            TextField(self.body, tr("Group name"), self.v_name, app.f_ui, width=30, bg=C["bg"]).pack(anchor="w")
         TextField(self.body, tr("Only studios with at least"), self.v_min, app.f_ui, width=4, help_text=tr("films"), bg=C["bg"]).pack(anchor="w", pady=6)
         frame, self.box = self.listbox(self.body, width=50, height=16)
         frame.pack(fill="both", expand=True)
@@ -121,8 +123,8 @@ class GroupEditDialog(Dialog):
 
     def save(self) -> None:
         name = clean_name(self.v_name.get())
-        if not name or not self.selected:
-            self.error(tr("Give the group a name and select at least one studio."))
+        if not name:
+            self.error(tr("Give the group a name."))
             return
         self.callback({"name": name, "studios": sorted(self.selected, key=str.lower)})
         self.destroy()

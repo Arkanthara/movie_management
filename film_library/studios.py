@@ -2,7 +2,9 @@
 
 The IMDb datasets do NOT contain studios. They are asked to Wikidata (the database behind Wikipedia):
 each film is linked there to its IMDb ID (property P345) and to its production company or companies
-(P272), sometimes only to its distributor (P750).
+(P272), sometimes only to its distributor (P750), and, for TV films, to the network that first aired it
+(P449, "original broadcaster": Hallmark Channel, Disney Channel...). The network is added to the studios
+because a production company alone does not tell that a film is a Disney Channel Original Movie.
 
 To avoid asking the Internet every time:
     - every answer is kept in a local cache (studios_cache.json): a film already searched is never
@@ -28,7 +30,7 @@ USER_AGENT = "film-library-tools/1.0 (personal use; Python script)"  # Wikidata 
 BATCH_SIZE = 50          # IMDb IDs asked in one request
 PAUSE_BETWEEN_BATCHES = 1.0  # seconds, out of politeness towards Wikidata
 MAX_TRIES = 3
-MAX_STUDIOS = 3          # a film co-produced by more than 3 companies: keep the first 3
+MAX_STUDIOS = 3          # a film co-produced by more than 3 companies: keep the first 3 (networks: first 2)
 DISTRIBUTOR_SUFFIX = " (distrib.)"  # added when Wikidata only gives the distributor
 
 CACHE_NAME = "studios_cache.json"
@@ -48,6 +50,8 @@ SELECT ?imdb ?role ?companyLabel WHERE {{
   {{ ?film wdt:P272 ?company . BIND("prod" AS ?role) }}
   UNION
   {{ ?film wdt:P750 ?company . BIND("dist" AS ?role) }}
+  UNION
+  {{ ?film wdt:P449 ?company . BIND("net" AS ?role) }}
   SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en,fr". }}
 }}"""
 
@@ -77,27 +81,28 @@ def _is_wikidata_id(text: str) -> bool:
 
 
 def read_response(response: dict) -> dict[str, dict[str, list[str]]]:
-    """{imdb_id: {"prod": [companies], "dist": [distributors]}} from a Wikidata response."""
+    """{imdb_id: {"prod": [companies], "dist": [distributors], "net": [networks]}} from a Wikidata response."""
     result: dict[str, dict[str, list[str]]] = {}
     for row in response.get("results", {}).get("bindings", []):
         name = row.get("companyLabel", {}).get("value", "").strip()
         if not name or _is_wikidata_id(name):
             continue
-        names = result.setdefault(row["imdb"]["value"], {"prod": [], "dist": []})[row["role"]["value"]]
+        names = result.setdefault(row["imdb"]["value"], {"prod": [], "dist": [], "net": []})[row["role"]["value"]]
         if name not in names:
             names.append(name)
     return result
 
 
 def choose_studio(found: dict[str, list[str]] | None) -> str:
-    """Production companies if Wikidata knows some, otherwise distributors (flagged as such)."""
+    """Networks, then production companies if Wikidata knows some, otherwise distributors (flagged as such)."""
     if not found:
         return ""
+    networks = found.get("net", [])[:2]
     if found["prod"]:
-        return ", ".join(found["prod"][:MAX_STUDIOS])
+        return ", ".join(networks + found["prod"][:MAX_STUDIOS])
     if found["dist"]:
-        return ", ".join(found["dist"][:MAX_STUDIOS]) + DISTRIBUTOR_SUFFIX
-    return ""
+        return ", ".join(networks + found["dist"][:MAX_STUDIOS]) + DISTRIBUTOR_SUFFIX
+    return ", ".join(networks)
 
 
 def load_cache(path: Path) -> dict[str, str]:
@@ -125,17 +130,18 @@ def load_local(path: Path) -> dict[str, str]:
     return {extract_imdb_id(r["imdb_id"]): r["studio"].strip() for r in rows if extract_imdb_id(r["imdb_id"]) and r["studio"].strip()}
 
 
-def find_studios(ids: set[str], cache_file: Path, local_file: Path, redo_empty: bool = False) -> dict[str, str]:
+def find_studios(ids: set[str], cache_file: Path, local_file: Path, redo_empty: bool = False, refresh_all: bool = False) -> dict[str, str]:
     """{imdb_id: studio} for the requested IDs ("" if unknown). Order: local file, cache, Wikidata.
 
-    redo_empty=True asks Wikidata again for the films of the cache for which nothing was found.
+    redo_empty=True asks Wikidata again for the films of the cache for which nothing was found;
+    refresh_all=True asks again for every film (e.g. to get the networks added in a later version).
     If Wikidata cannot be reached, the remaining IDs are simply absent from the result (and not
     cached: they will be retried on the next run).
     """
     local = load_local(local_file)
     cache = load_cache(cache_file)
     result = {i: local[i] for i in ids if i in local}
-    to_ask = sorted(i for i in ids if i not in result and (i not in cache or (redo_empty and not cache[i])))
+    to_ask = sorted(i for i in ids if i not in result and (i not in cache or (redo_empty and not cache[i]) or refresh_all))
     for i in ids:
         if i not in result and i in cache and i not in to_ask:
             result[i] = cache[i]

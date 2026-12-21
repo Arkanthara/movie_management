@@ -15,9 +15,11 @@ or classification_choices.json), unless "ambiguity" is "first" (first category o
 The genre "Classic" is added to the genres of the great classics (many votes AND a high rating, see
 "classics" in the configuration) and removed from the others, so it can be used like any genre.
 
-Hallmark films are recognised from the Hallmark list (hallmark_movies.csv, downloaded from Wikipedia with
-hallmark_list.py) and, for other productions, from the studio column. Without a list, Hallmark films
-are still found through their studio and sorted by genre.
+Where a film comes from is decided, in this order, from: the Wikipedia lists (Hallmark list, Disney Channel list:
+python tv_lists.py fetch hallmark / disney), the website checks (python tv_lookup.py check: hallmarkchannel.com
+then studiotf1america.com), then the studio column (Wikidata). Disney Channel Original Movies (High School
+Musical...) are thus separated from the other Disney films. Without the Hallmark list, Hallmark films are
+still found through the other sources and sorted by genre.
 
 Commands:
     template   write an example configuration
@@ -47,7 +49,8 @@ from classification import (
     make_plan, save_config, statistics, sync_classics,
 )
 from common import add_columns, read_csv, remove_empty_dirs, write_csv
-from hallmark_list import LIST_NAME, HallmarkList
+from tv_lists import SOURCES, load_lists
+from tv_lookup import CACHE_NAME as SITES_CACHE, candidates, pending
 
 REQUIRED_COLUMNS = ["name", "full_path", "folder", "imdb_id", "imdb_status", "genres", "studio"]
 REASONS = {
@@ -78,11 +81,6 @@ def load_rules(args: argparse.Namespace) -> Rules:
         return Rules(load_config(args.config or args.inventory.with_name(CONFIG_NAME)))
     except ConfigError as error:
         fail(str(error))
-
-
-def hallmark_path(args: argparse.Namespace, rules: Rules) -> Path:
-    configured = rules.config["tv_movies"]["hallmark_list"]
-    return args.hallmark or (Path(configured) if configured else args.inventory.with_name(LIST_NAME))
 
 
 # --------------------------------------------------------------------------
@@ -133,21 +131,25 @@ def command_run(args: argparse.Namespace) -> None:
     if changed:
         print(f'Genre "Classic" updated for {changed} film(s) (saved with --apply).')
 
-    hallmark = None
+    if args.hallmark:
+        rules.config["tv_movies"]["hallmark_list"] = str(args.hallmark)
+    try:
+        lists = load_lists(rules.config, args.inventory)
+    except ValueError as error:
+        fail(str(error))
+    for production, tv_list in lists.items():
+        print(f"{production} list: {len(tv_list)} movies.")
+    if rules.tv_active and "Hallmark" not in lists:
+        print("No Hallmark list found: Hallmark films will be sorted by genre.\nTo sort them by seasonal programming and series: python tv_lists.py fetch hallmark")
+    if rules.by_studio and "Disney Channel" not in lists and any(g == "Disney Channel" for g, _ in rules.studio_groups):
+        print("No Disney Channel list found: Disney Channel Original Movies cannot be told apart from other Disney films.\nDownload it with: python tv_lists.py fetch disney")
     if rules.tv_active:
-        path = hallmark_path(args, rules)
-        if path.is_file():
-            try:
-                hallmark = HallmarkList.load(path)
-            except ValueError as error:
-                fail(str(error))
-            print(f"Hallmark list: {len(hallmark)} movies ({path.name}).")
-        else:
-            print(f"No Hallmark list found ({path.name}): Hallmark films will be sorted by genre.\n"
-                  f"To sort them by seasonal programming and series: python hallmark_list.py fetch -o \"{path}\"")
+        unchecked = pending(candidates(rows, rules, lists), rules, args.inventory.with_name(SITES_CACHE))
+        if unchecked:
+            print(f"{len(unchecked)} film(s) could be Hallmark / Reel One TV movies but were not looked up on the channel websites: python tv_lookup.py check {args.inventory}")
 
     try:
-        plan = make_plan(rows, rules, args.root, hallmark, load_choices(args.choices or args.inventory.with_name(CHOICES_NAME)))
+        plan = make_plan(rows, rules, args.root, lists, load_choices(args.choices or args.inventory.with_name(CHOICES_NAME)))
     except ConfigError as error:
         fail(str(error))
 
@@ -223,7 +225,7 @@ def parse_arguments() -> argparse.Namespace:
     commands.choices["list"].add_argument("--min-films", type=int, default=5, help="only show genres concerning at least this number of films (default: 5)")
     run = commands.choices["run"]
     run.add_argument("--root", type=Path, required=True, help="destination folder (created if needed)")
-    run.add_argument("--hallmark", type=Path, default=None, help=f"Hallmark list (default: {LIST_NAME} next to the inventory)")
+    run.add_argument("--hallmark", type=Path, default=None, help=f"Hallmark list (default: {SOURCES['hallmark']['file']} next to the inventory)")
     run.add_argument("--choices", type=Path, default=None, help=f"answers for ambiguous films (default: {CHOICES_NAME} next to the CSV)")
     run.add_argument("--remove-empty-folders", action="store_true", help="remove the source folders left empty")
     run.add_argument("--library", type=Path, default=None, help="limit of the empty-folder cleanup")

@@ -38,6 +38,9 @@ TRASH_FOLDERS = {"$recycle.bin", "recycler", "recycled", "system volume informat
 
 # In file names: [fr+en] = audio languages, [SUB fr+de] = subtitle languages.
 SUBTITLE_TAG = "SUB"
+# A film whose audio is English only (no French track) is named "English title - French title (year)":
+# the French title does not come first on a file that is not in French. Set to False to always put French first.
+ENGLISH_FIRST_IF_NO_FRENCH_AUDIO = True
 
 # imdb_status values. Only "automatic" and "verified" are reliable enough to rename or move a film.
 STATUS_AUTO, STATUS_CHECK, STATUS_VERIFIED = "automatic", "to check", "verified"
@@ -173,9 +176,17 @@ def language_codes(language_names: str) -> str:
     return "+".join(short[name] for name in names if name in short)
 
 
+def english_first(film: dict) -> bool:
+    """True if the English title must come first: the audio is English and there is no French track."""
+    audio = [name.strip() for name in film.get("audio_languages", "").split(",")]
+    return ENGLISH_FIRST_IF_NO_FRENCH_AUDIO and "English" in audio and "French" not in audio
+
+
 def base_name(film: dict) -> str:
-    """"French title - English title (year) S01E04": a film name without languages or extension."""
-    titles = [clean_name(title) for title in (film["title_fr"], film["title_en"]) if title]
+    """"French title - English title (year) S01E04": a film name without languages or extension.
+
+    The order is reversed ("English title - French title") for a film with English audio and no French audio."""
+    titles = [clean_name(title) for title in ((film["title_en"], film["title_fr"]) if english_first(film) else (film["title_fr"], film["title_en"])) if title]
     if len(titles) == 2 and normalize(titles[0]) == normalize(titles[1]):
         titles = titles[:1]  # no "X - X" when both titles are identical
     name = " - ".join(titles)
