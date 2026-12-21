@@ -10,13 +10,13 @@ A set of Python scripts, with a graphical interface, to take care of a library o
 
 Every step that touches your files has a **preview** (nothing is changed) and writes a **history** that lets you **undo** it.
 
-File name format:
+File name format (selected IMDb titles, year, then audio and subtitle tags):
 
-```
+```text
 French title - English title (year) [audio languages] [SUB subtitle languages].ext
-Le Parrain - The Godfather (1972) [fr+en] [SUB fr+de].mkv
-Christmas Wishes - Noël en Vue (2015) [en] [SUB fr].mkv        English audio and no French track: English title first
 ```
+
+In the Rename step, choose IMDb title languages in filename order and whether to include the year. For example, French + English gives `French title - English title (year)`, and French + English + German adds the German title. A title language does not depend on the video's audio tracks. If IMDb has no title in a chosen language for one film, that title is skipped. Audio and subtitle tags still come from the video.
 
 Programs, messages and documentation are in English. The graphical interface can be switched to **French** (selector at the top right).
 
@@ -77,7 +77,7 @@ python rename_films.py films.csv            # preview
 python rename_films.py films.csv --apply
 ```
 
-The French title comes first, except for a film with **English audio and no French track**, which is named `English title - French title (year) [en]` (`ENGLISH_FIRST_IF_NO_FRENCH_AUDIO` in `common.py`). Two files that would get the same name are numbered `(2)`, `(3)`... instead of overwriting each other. The subtitle tag (`SUB`) can be changed with `SUBTITLE_TAG` in `common.py`.
+Choose the title languages and their order in the Rename panel; the choice is saved with the GUI settings. French and English titles are taken from the inventory. Other language titles are read from IMDb's `title.akas.tsv.gz` in the configured IMDb datasets folder. Two files that would get the same name are numbered `(2)`, `(3)`... instead of overwriting each other. The subtitle tag (`SUB`) can be changed with `SUBTITLE_TAG` in `common.py`.
 
 ### 4 · Duplicates — `manage_duplicates.py`
 

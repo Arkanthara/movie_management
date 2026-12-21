@@ -196,6 +196,25 @@ def load_records(folder: Path, ids: set[str], with_titles: bool = True) -> dict[
     return records
 
 
+def load_titles(folder: Path, ids: set[str], languages: list[str]) -> dict[str, dict[str, str]]:
+    """Return the best IMDb alternative title for each requested language and film ID."""
+    wanted = {language.lower() for language in languages}
+    titles: dict[str, dict[str, tuple[tuple, str]]] = {imdb_id: {} for imdb_id in ids}
+    if not wanted or not ids:
+        return {imdb_id: {} for imdb_id in ids}
+
+    for row in read_tsv(folder / "title.akas.tsv.gz"):
+        imdb_id, language = row["titleId"], row["language"].lower()
+        if imdb_id not in titles or language not in wanted:
+            continue
+        score = ("imdbDisplay" not in row["types"], int(row["ordering"]))
+        current = titles[imdb_id].get(language)
+        if current is None or score < current[0]:
+            titles[imdb_id][language] = (score, row["title"])
+
+    return {imdb_id: {language: value[1] for language, value in choices.items()} for imdb_id, choices in titles.items()}
+
+
 # --------------------------------------------------------------------------
 # Searching a film by title
 # --------------------------------------------------------------------------

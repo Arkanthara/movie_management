@@ -67,7 +67,9 @@ FRENCH = {
     # --- step 3, 4
     "3 · Rename the films": "3 · Renommer les films",
     "Renames each film to \"French title - English title (year) [audio] [SUB subtitles]\". Only films whose ID is \"automatic\" or \"verified\" are concerned. The preview writes nothing; \"apply\" renames and keeps a history.":
-        "Renomme chaque film au format « titre fr - titre en (année) [audio] [SUB sous-titres] ». Seuls les films dont l'ID est « automatic » ou « verified » sont concernés. L'aperçu n'écrit rien ; « appliquer » renomme et garde un historique.",
+        "Choisissez les titres IMDb à inclure et leur ordre. Le choix s'applique à tous les films, quelles que soient leurs pistes audio. Les titres absents d'IMDb sont ignorés.",
+    "Title languages": "Langues des titres", "ADD →": "AJOUTER →", "← REMOVE": "← RETIRER", "Include year": "Inclure l'année",
+    "Choose at least one title language.": "Choisissez au moins une langue de titre.",
     "PREVIEW": "APERÇU", "APPLY": "APPLIQUER",
     "4 · Sort the duplicates": "4 · Trier les doublons",
     "Two files are duplicates when they have the same IMDb ID (languages and subtitles do not matter). Three moves: gather the copies in _Duplicates, delete by hand the ones you no longer want, then put the kept versions back in place.":

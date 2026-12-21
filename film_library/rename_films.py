@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Step 3: rename films to the format "French title - English title (year) [audio languages] [SUB subtitle languages].ext".
+"""Step 3: rename films using selected IMDb title languages, then audio/subtitle tags.
 
 Example: Le Parrain - The Godfather (1972) [fr+en] [SUB fr+de].mkv
 (French and English audio, French and German subtitles).
@@ -8,11 +8,11 @@ For a TV episode the number is added after the year: Le coeur a ses raisons (202
 Input: the inventory completed by find_imdb_ids.py. Only films whose imdb_status is "automatic" or
 "verified" are renamed; those still "to check" are left alone.
 
-The French title comes first, except for a film whose audio is English with no French track: it is named
-"English title - French title (year) [en]" (ENGLISH_FIRST_IF_NO_FRENCH_AUDIO in common.py).
+Title languages and year inclusion are selected with --title-languages and --no-year.
 
-Titles and year come from the inventory (title_fr, title_en, year), audio languages from audio_languages
-and subtitles from subtitles. A [..] part is omitted when no tracked language (fr, en, de) is present.
+French and English titles and the year come from the inventory; other selected titles are read from IMDb's
+title.akas dataset. Audio languages come from audio_languages and subtitles from subtitles. A [..] part is
+omitted when no tracked language (fr, en, de) is present.
 The subtitle tag ("SUB") can be changed with SUBTITLE_TAG in common.py.
 
 Duplicates: two films with the same IMDb ID that would end up with the same name are not skipped. The
@@ -37,15 +37,19 @@ from datetime import datetime
 from pathlib import Path
 
 from common import build_name, extract_imdb_id, find_duplicates, free_path, is_film_row, read_csv, status_usable, write_csv
+from imdb_data import load_titles
 
 REQUIRED_COLUMNS = ["name", "full_path", "audio_languages", "subtitles", "imdb_id", "imdb_status", "title_fr", "title_en", "year"]
 
 
 def parse_arguments() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Rename films as 'French title - English title (year) [languages]'.")
+    parser = argparse.ArgumentParser(description="Rename films using selected IMDb title languages.")
     parser.add_argument("inventory", type=Path, help="CSV completed by find_imdb_ids.py (modified in place)")
     parser.add_argument("--apply", action="store_true", help="Really rename the files (without it: preview only)")
     parser.add_argument("--history", type=Path, default=None, help="Rename history CSV (default: rename_history_<date>.csv)")
+    parser.add_argument("--title-languages", default="fr,en", help="IMDb title languages in order, as ISO codes (default: fr,en)")
+    parser.add_argument("--no-year", action="store_true", help="Do not include the year in the file name")
+    parser.add_argument("--imdb-dir", type=Path, default=Path("imdb"), help="Folder containing title.akas.tsv.gz")
     return parser.parse_args()
 
 
@@ -57,6 +61,16 @@ def main() -> None:
     missing = [c for c in REQUIRED_COLUMNS if c not in columns]
     if missing:
         sys.exit(f"Error: missing columns: {', '.join(missing)}.\nRun build_inventory.py and find_imdb_ids.py first.")
+
+    languages = [language.strip().lower() for language in args.title_languages.split(",") if language.strip()]
+    extra_languages = [language for language in languages if language not in {"fr", "en"}]
+    extra_titles = {}
+    if extra_languages:
+        ids = {extract_imdb_id(film["imdb_id"]) for film in rows if is_film_row(film) and status_usable(film["imdb_status"])} - {""}
+        if ids:
+            if not (args.imdb_dir / "title.akas.tsv.gz").is_file():
+                sys.exit(f"Error: title.akas.tsv.gz not found in {args.imdb_dir}. Set the IMDb datasets folder in the GUI or pass --imdb-dir.")
+            extra_titles = load_titles(args.imdb_dir, ids, extra_languages)
 
     plan = []  # list of (inventory row, old path, new path)
     new_paths = set()
@@ -76,7 +90,10 @@ def main() -> None:
         if not path.is_file():
             skipped.append(f"{path.name}: file not found")
             continue
-        standard_name = build_name(film, path.suffix)
+        title_map = {"fr": film["title_fr"], "en": film["title_en"]}
+        title_map.update(extra_titles.get(extract_imdb_id(film["imdb_id"]), {}))
+        titles = [title_map.get(language, "") for language in languages]
+        standard_name = build_name(film, path.suffix, titles=titles, include_year=not args.no_year)
         new_path = free_path(path.parent, standard_name, current=path, reserved=new_paths)  # a duplicate gets a number: (2), (3)...
         if new_path == path:
             continue  # already well named

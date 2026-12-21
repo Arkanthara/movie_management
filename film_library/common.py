@@ -197,9 +197,21 @@ def base_name(film: dict) -> str:
     return name
 
 
-def build_name(film: dict, extension: str) -> str:
+def build_name(film: dict, extension: str, titles: list[str] | None = None, include_year: bool = True) -> str:
     """Standard name: "French title - English title (year) [audio languages] [SUB subtitle languages].ext"."""
-    name = base_name(film)
+    if titles is None:
+        name = base_name(film)
+    else:
+        clean_titles = [clean_name(title) for title in titles if title]
+        unique_titles = []
+        for title in clean_titles:
+            if normalize(title) not in {normalize(existing) for existing in unique_titles}:
+                unique_titles.append(title)
+        name = " - ".join(unique_titles)
+        if include_year and film.get("year"):
+            name += f" ({film['year']})"
+        if film.get("episode"):
+            name += f" {film['episode']}"
     audio, subtitles = language_codes(film["audio_languages"]), language_codes(film["subtitles"])
     if audio:
         name += f" [{audio}]"

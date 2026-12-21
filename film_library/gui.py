@@ -48,6 +48,7 @@ except ImportError as error:
 SETTINGS_FILE = SCRIPTS_FOLDER / "gui_settings.json"
 DUPLICATES_FOLDER = "_Duplicates"
 DATASETS_MAX_AGE = 30  # days: older datasets are downloaded again by the "Download" button
+TITLE_LANGUAGES = [("fr", "French"), ("en", "English"), ("de", "German"), ("es", "Spanish"), ("it", "Italian"), ("pt", "Portuguese"), ("ja", "Japanese")]
 
 STEPS = [  # (key, number, title, subtitle)
     ("inventory", "1", "Inventory", "List or update the files"),
@@ -95,6 +96,9 @@ class Application:
         self.v_library = tk.StringVar(value=settings.get("library", ""))
         self.v_csv = tk.StringVar(value=settings.get("csv", str(SCRIPTS_FOLDER / "films.csv")))
         self.v_imdb = tk.StringVar(value=settings.get("imdb", str(SCRIPTS_FOLDER / "imdb")))
+        saved_languages = settings.get("title_languages", ["fr", "en"])
+        self.title_language_codes = [code for code, _ in TITLE_LANGUAGES if code in saved_languages]
+        self.v_rename_year = tk.BooleanVar(value=settings.get("rename_year", True))
         self.v_destination = tk.StringVar(value=settings.get("destination", ""))
         self.v_name_search = tk.BooleanVar(value=settings.get("name_search", False))
         self.v_retry = tk.BooleanVar(value=settings.get("retry", False))
@@ -154,6 +158,7 @@ class Application:
         data = {
             "language": get_language(), "library": self.v_library.get(), "csv": self.v_csv.get(), "imdb": self.v_imdb.get(),
             "destination": self.v_destination.get(), "name_search": self.v_name_search.get(), "retry": self.v_retry.get(),
+            "title_languages": self.title_language_codes, "rename_year": self.v_rename_year.get(),
             "studio": self.v_studio.get(), "keep_names": self.v_keep_names.get(), "remove_empty": self.v_remove_empty.get(),
             "small_series_limit": self.small_series_limit,
             "statuses": {k: ("idle" if s in ("running", "error") else s) for k, s in self.statuses.items()},
@@ -385,9 +390,66 @@ class Application:
 
     def _panel_rename(self, frame) -> None:
         self._panel_header(frame, tr("3 · Rename the films"), tr(
-            "Renames each film to \"French title - English title (year) [audio] [SUB subtitles]\". Only films whose ID is \"automatic\" or \"verified\" are "
-            "concerned. The preview writes nothing; \"apply\" renames and keeps a history."))
+            "Choose which IMDb titles to include and their order. This applies to every film, regardless of its audio tracks. Titles unavailable in IMDb are skipped."))
+        options = tk.Frame(frame, bg=C["panel"])
+        options.pack(fill="x", pady=(10, 4))
+        tk.Label(options, text=tr("Title languages"), bg=C["panel"], fg=C["text"], font=self.f_bold).pack(anchor="w")
+        choices = tk.Frame(options, bg=C["panel"])
+        choices.pack(anchor="w", pady=(3, 5))
+        list_style = {"selectmode": "browse", "height": 5, "width": 20, "exportselection": False,
+                      "bg": C["bg"], "fg": C["text"], "selectbackground": C["mauve"],
+                      "font": self.f_ui, "relief": "flat", "activestyle": "none"}
+        self.available_title_languages = tk.Listbox(choices, **list_style)
+        self.available_title_languages.pack(side="left")
+        controls = tk.Frame(choices, bg=C["panel"])
+        controls.pack(side="left", padx=8)
+        NeonButton(controls, tr("ADD →"), self._add_title_language, C["mauve"], font=self.f_ui).pack(pady=3)
+        NeonButton(controls, tr("← REMOVE"), self._remove_title_language, C["pink"], font=self.f_ui).pack(pady=3)
+        self.selected_title_languages = tk.Listbox(choices, **list_style)
+        self.selected_title_languages.pack(side="left")
+        order_controls = tk.Frame(choices, bg=C["panel"])
+        order_controls.pack(side="left", padx=8)
+        NeonButton(order_controls, tr("UP"), lambda: self._move_title_language(-1), C["mauve"], font=self.f_ui).pack(pady=3)
+        NeonButton(order_controls, tr("DOWN"), lambda: self._move_title_language(1), C["mauve"], font=self.f_ui).pack(pady=3)
+        self._refresh_title_languages()
+        NeonCheck(options, tr("Include year"), self.v_rename_year, self.f_ui).pack(anchor="w")
         self._button_row(frame, [("PREVIEW", C["mauve"], lambda: self.act_rename(False)), ("APPLY", C["pink"], lambda: self.act_rename(True))])
+
+    def _refresh_title_languages(self) -> None:
+        names = dict(TITLE_LANGUAGES)
+        self.available_title_languages.delete(0, "end")
+        for code, name in TITLE_LANGUAGES:
+            if code not in self.title_language_codes:
+                self.available_title_languages.insert("end", f"{name} ({code})")
+        self.selected_title_languages.delete(0, "end")
+        for code in self.title_language_codes:
+            self.selected_title_languages.insert("end", f"{names[code]} ({code})")
+
+    def _add_title_language(self) -> None:
+        if selection := self.available_title_languages.curselection():
+            label = self.available_title_languages.get(selection[0])
+            code = label.rsplit("(", 1)[1].rstrip(")")
+            self.title_language_codes.append(code)
+            self._refresh_title_languages()
+            self.selected_title_languages.selection_set("end")
+            self._save_settings()
+
+    def _remove_title_language(self) -> None:
+        if selection := self.selected_title_languages.curselection():
+            del self.title_language_codes[selection[0]]
+            self._refresh_title_languages()
+            self._save_settings()
+
+    def _move_title_language(self, direction: int) -> None:
+        if not (selection := self.selected_title_languages.curselection()):
+            return
+        index = selection[0]
+        target = index + direction
+        if 0 <= target < len(self.title_language_codes):
+            self.title_language_codes[index], self.title_language_codes[target] = self.title_language_codes[target], self.title_language_codes[index]
+            self._refresh_title_languages()
+            self.selected_title_languages.selection_set(target)
+            self._save_settings()
 
     def _panel_duplicates(self, frame) -> None:
         self._panel_header(frame, tr("4 · Sort the duplicates"), tr(
@@ -825,6 +887,14 @@ class Application:
         if not csv:
             return
         arguments: list = [csv]
+        languages = self.title_language_codes
+        if not languages:
+            self._warn(tr("Choose at least one title language."))
+            return
+        self.title_language_codes = languages
+        arguments += ["--title-languages", ",".join(languages), "--imdb-dir", self.v_imdb.get().strip() or str(SCRIPTS_FOLDER / "imdb")]
+        if not self.v_rename_year.get():
+            arguments.append("--no-year")
         if apply:
             if not self._confirm_apply("rename", tr("rename")):
                 return
