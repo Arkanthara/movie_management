@@ -81,8 +81,8 @@ FRENCH = {
     "The folder {folder} does not exist yet.\nRun \"Gather\" first (with apply).": "Le dossier {folder} n'existe pas encore.\nLancez d'abord « Rassembler » (avec appliquer).",
     # --- step 5
     "5 · Organize the films": "5 · Classer les films",
-    "Puts your films into folders. Choose a mode, then do a PREVIEW (nothing is moved) before you APPLY. Your choices are saved in classification.json, next to the inventory CSV.":
-        "Range vos films dans des dossiers. Choisissez un mode, puis faites un APERÇU (rien n'est déplacé) avant d'APPLIQUER. Vos choix sont enregistrés dans classification.json, à côté du CSV d'inventaire.",
+    "Puts your films into folders. Choose a mode, then do a PREVIEW (nothing is moved) before you APPLY. Leave the source folder empty to classify all films; choose a folder to create its genre or studio subfolders inside it, using separate saved rules.":
+        "Range vos films dans des dossiers. Laissez le dossier source vide pour classer tous les films ; choisissez un dossier pour créer ses sous-dossiers de genres ou de studios à l'intérieur, avec des règles distinctes.",
     "Standard: by studio and/or by genre": "Standard : par studio et/ou par genre", "TV movies: Hallmark, Reel One...": "Téléfilms : Hallmark, Reel One...",
     "By studio": "Par studio", "By genre": "Par genre", "CHOOSE STUDIOS…": "CHOISIR LES STUDIOS…", "CHOOSE CATEGORIES…": "CHOISIR LES CATÉGORIES…", "AMBIGUOUS FILMS…": "FILMS AMBIGUS…",
     "Keep TV movies apart (Hallmark, Reel One...)": "Ranger les téléfilms à part (Hallmark, Reel One...)",
@@ -90,8 +90,12 @@ FRENCH = {
     "DOWNLOAD FROM WIKIPEDIA": "TÉLÉCHARGER DEPUIS WIKIPÉDIA", "CHOOSE A FILE…": "CHOISIR UN FICHIER…", "SMALL SERIES…": "PETITES SÉRIES…",
     "Other films go to folder": "Les autres films vont dans le dossier", "(empty = they stay where they are)": "(vide = ils restent où ils sont)",
     "Destination folder": "Dossier de destination", "Empty = the films folder.": "Vide = le dossier des films.",
+    "Classify only this folder": "Classifier seulement ce dossier", "Empty = all films. A separate classification.json is used for this folder.":
+        "Vide = tous les films. Un fichier classification.json distinct est utilisé pour ce dossier.",
+    "Choose an existing folder inside the films folder.": "Choisissez un dossier existant dans le dossier des films.",
     "Remove the folders left empty after the move": "Supprimer les dossiers devenus vides après le déplacement", "Remove the folders left empty after the undo": "Supprimer les dossiers devenus vides après l'annulation",
     "{count} group(s)": "{count} groupe(s)", "no group": "aucun groupe", "{count} category(ies)": "{count} catégorie(s)", "none": "aucune", "{count} exception(s)": "{count} exception(s)", "no exception": "aucune exception",
+    "{count} category(ies) · {films} film(s)": "{count} catégorie(s) · {films} film(s)",
     "{count} movies · {name} · updated {days} day(s) ago": "{count} films · {name} · mise à jour il y a {days} jour(s)", "none: Hallmark films will be sorted by genre": "aucune : les films Hallmark seront classés par genre",
     "Wikipedia pages": "Pages Wikipédia", "No Hallmark list": "Pas de liste Hallmark",
     "There is no Hallmark list yet. With it, Hallmark films are sorted by seasonal programming and series.\n\nYes: download it from Wikipedia now.\nNo: sort Hallmark films by genre.":

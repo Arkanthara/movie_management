@@ -95,9 +95,10 @@ python classify.py template classification.json         # example configuration
 python classify.py list films.csv --min-films 10         # studios, genres and combinations of YOUR inventory
 python classify.py run films.csv --root /path/to/films   # preview
 python classify.py run films.csv --root /path/to/films --apply
+python classify.py run films.csv --root /path/to/films --source /path/to/films/Classic  # only this folder
 ```
 
-All settings live in `classification.json` next to the inventory. **The interface fills it for you with lists and buttons (no typing of rules)**, but it is plain JSON and can be edited by hand.
+All settings for the whole library live in `classification.json` next to the inventory. In the interface, leave **Classify only this folder** empty to classify all films. To reclassify one folder (for example `Classic` or `TV Movies`), choose it there; only files inside it are considered, and its rules are kept separately in `classification_<folder>.json` with separate ambiguity choices. **The interface fills these files with lists and buttons (no typing of rules)**, but they are plain JSON and can be edited by hand.
 
 #### Standard mode: by studio and/or by genre
 

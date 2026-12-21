@@ -31,7 +31,7 @@ SCRIPTS_FOLDER = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_FOLDER))
 try:
     from classification import (
-        CHOICES_NAME, CONFIG_NAME, ConfigError, Rules, load_choices, load_config, make_plan, save_choices, save_config, statistics,
+        CONFIG_NAME, ConfigError, Rules, load_choices, load_config, make_plan, save_choices, save_config, statistics,
         sync_classics,
     )
     from common import find_duplicates, is_film_row, read_csv, status_usable, write_csv
@@ -96,6 +96,7 @@ class Application:
         self.v_library = tk.StringVar(value=settings.get("library", ""))
         self.v_csv = tk.StringVar(value=settings.get("csv", str(SCRIPTS_FOLDER / "films.csv")))
         self.v_imdb = tk.StringVar(value=settings.get("imdb", str(SCRIPTS_FOLDER / "imdb")))
+        self.v_classification_source = tk.StringVar(value=settings.get("classification_source", ""))
         saved_languages = settings.get("title_languages", ["fr", "en"])
         self.title_language_codes = [code for code, _ in TITLE_LANGUAGES if code in saved_languages]
         self.v_rename_year = tk.BooleanVar(value=settings.get("rename_year", True))
@@ -142,6 +143,7 @@ class Application:
         self.v_language.trace_add("write", lambda *_: self._switch_language())
         self.v_csv.trace_add("write", lambda *_: self.root.after(400, self._csv_changed))
         self.v_imdb.trace_add("write", lambda *_: self.root.after(400, self._refresh_datasets_state))
+        self.v_classification_source.trace_add("write", lambda *_: self.root.after(400, self._scope_changed))
         self.build()
         self._pump()
         self._pulse(True)
@@ -157,6 +159,7 @@ class Application:
     def _save_settings(self) -> None:
         data = {
             "language": get_language(), "library": self.v_library.get(), "csv": self.v_csv.get(), "imdb": self.v_imdb.get(),
+            "classification_source": self.v_classification_source.get(),
             "destination": self.v_destination.get(), "name_search": self.v_name_search.get(), "retry": self.v_retry.get(),
             "title_languages": self.title_language_codes, "rename_year": self.v_rename_year.get(),
             "studio": self.v_studio.get(), "keep_names": self.v_keep_names.get(), "remove_empty": self.v_remove_empty.get(),
@@ -464,8 +467,10 @@ class Application:
 
     def _panel_organize(self, frame) -> None:
         self._panel_header(frame, tr("5 · Organize the films"), tr(
-            "Puts your films into folders. Choose a mode, then do a PREVIEW (nothing is moved) before you APPLY. Your choices are saved in classification.json, "
-            "next to the inventory CSV."))
+            "Puts your films into folders. Choose a mode, then do a PREVIEW (nothing is moved) before you APPLY. Leave the source folder empty to classify all films; "
+            "choose a folder to create its genre or studio subfolders inside it, using separate saved rules."))
+        PathField(frame, tr("Classify only this folder"), self.v_classification_source, "folder", self.f_ui,
+                  help_text=tr("Empty = all films. A separate classification.json is used for this folder.")).pack(fill="x", pady=(0, 8))
         ChoiceGroup(frame, [("standard", tr("Standard: by studio and/or by genre")), ("tv_movies", tr("TV movies: Hallmark, Reel One...") )], self.v_mode, self.f_ui).pack(anchor="w", pady=(0, 8))
         areas = tk.Frame(frame, bg=C["panel"])
         areas.pack(anchor="w", fill="x")
@@ -518,7 +523,9 @@ class Application:
             self.list_labels[source] = tk.Label(row, text="", bg=C["panel"], fg=C["muted"], font=self.f_ui)
             self.list_labels[source].pack(side="left")
         tk.Frame(frame, bg=C["line"], height=1).pack(fill="x", pady=(6, 8))
-        PathField(frame, tr("Destination folder"), self.v_destination, "folder", self.f_ui, help_text=tr("Empty = the films folder.")).pack(fill="x", pady=(0, 4))
+        self.destination_field = PathField(frame, tr("Destination folder"), self.v_destination, "folder", self.f_ui, help_text=tr("Empty = the films folder."))
+        if not self.v_classification_source.get().strip():
+            self.destination_field.pack(fill="x", pady=(0, 4))
         self._check(frame, "Remove the folders left empty after the move", self.v_remove_empty)
         self._button_row(frame, [("PREVIEW", C["mauve"], lambda: self.act_organize(False)), ("APPLY", C["pink"], lambda: self.act_organize(True))])
 
@@ -554,7 +561,27 @@ class Application:
     # ---------------------------------------------------------------- classification settings (classification.json)
     def _config_file(self) -> Path | None:
         text = self.v_csv.get().strip()
-        return Path(text).with_name(CONFIG_NAME) if text else None
+        if not text:
+            return None
+        source = self.v_classification_source.get().strip()
+        if source:
+            folder_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(source).name).strip("._") or "folder"
+            return Path(text).with_name(f"classification_{folder_name}.json")
+        return Path(text).with_name(CONFIG_NAME)
+
+    def _choices_file(self) -> Path | None:
+        config = self._config_file()
+        return config.with_name(f"{config.stem}_choices.json") if config else None
+
+    def _scope_changed(self) -> None:
+        source = self.v_classification_source.get().strip()
+        if not self.process and (not source or Path(source).is_dir()):
+            self.load_config()
+        if hasattr(self, "destination_field") and self.destination_field.winfo_exists():
+            if source:
+                self.destination_field.pack_forget()
+            else:
+                self.destination_field.pack(fill="x", pady=(0, 4))
 
     def _bind(self, variable: tk.Variable, *path: str) -> None:
         """Link a variable to a key of the configuration: every change is written there, then saved."""
@@ -576,7 +603,25 @@ class Application:
         file = self._config_file()
         self.config_editable = True
         try:
-            self.config = load_config(file or Path("."))
+            source = self.v_classification_source.get().strip()
+            global_file = Path(self.v_csv.get()).with_name(CONFIG_NAME) if source and self.v_csv.get().strip() else None
+            if source and file and not file.exists() and global_file and global_file.exists():
+                self.config = load_config(global_file)
+                self.config["movies_folder"] = ""
+                self.config["series_folder"] = ""
+                self.config["tv_movies"]["folder"] = ""
+                save_config(file, self.config)  # start a folder profile from the general rules
+            else:
+                self.config = load_config(file or Path("."))
+            if source:
+                # Scoped classifications use their selected folder as the root, so omit the usual outer levels.
+                if self.config["movies_folder"] == "Movies":
+                    self.config["movies_folder"] = ""
+                if self.config["series_folder"] == "Series":
+                    self.config["series_folder"] = ""
+                if self.config["tv_movies"]["folder"] == "TV Movies":
+                    self.config["tv_movies"]["folder"] = ""
+                save_config(file, self.config)
         except ConfigError as error:
             self.config = load_config(Path("."))
             self.config_editable = False  # a file the user has to fix is not overwritten
@@ -620,7 +665,14 @@ class Application:
             return
         c = self.config
         self.l_studios_summary.config(text=tr("{count} group(s)", count=len(c["studio_groups"])) if c["studio_groups"] else tr("no group"))
-        self.l_genres_summary.config(text=tr("{count} category(ies)", count=len(c["categories"])))
+        csv = self._csv_path(must_exist=False, quiet=True)
+        film_count = 0
+        if csv and csv.is_file():
+            try:
+                film_count = statistics(self._scope_rows(read_csv(csv)[1]))["films"]
+            except (OSError, ValueError):
+                pass
+        self.l_genres_summary.config(text=tr("{count} category(ies) · {films} film(s)", count=len(c["categories"]), films=film_count))
         self.l_productions_summary.config(text=", ".join(p["name"] for p in c["tv_movies"]["productions"]) or tr("none"))
         n = len(c["tv_movies"]["series_by_programming"])
         self.l_series_summary.config(text=tr("{count} exception(s)", count=n) if n else tr("no exception"), fg=C["green"] if n else C["muted"])
@@ -714,6 +766,7 @@ class Application:
     def dialog_major_studios(self) -> None:
         if (rows := self._rows()) is None:
             return
+        rows = self._scope_rows(rows)
 
         def done(group: dict) -> None:
             self._apply_changes({"tv_movies": {**self.config["tv_movies"], "major_studios": group["studios"]}})
@@ -735,6 +788,14 @@ class Application:
             return None
         return rows
 
+    def _scope_rows(self, rows: list[dict]) -> list[dict]:
+        """Rows inside the selected source folder, or all rows when no folder is selected."""
+        text = self.v_classification_source.get().strip()
+        if not text:
+            return rows
+        source = Path(text).resolve()
+        return [row for row in rows if is_film_row(row) and source in Path(row["full_path"]).resolve().parents]
+
     def _rules(self) -> Rules | None:
         try:
             return Rules(self.config)
@@ -744,6 +805,7 @@ class Application:
     def dialog_studios(self) -> None:
         if (rows := self._rows()) is None:
             return
+        rows = self._scope_rows(rows)
         counts = statistics(rows)["studios"]
 
         def extra(parent, row):
@@ -763,6 +825,7 @@ class Application:
     def dialog_productions(self) -> None:
         if (rows := self._rows()) is None:
             return
+        rows = self._scope_rows(rows)
         GroupsDialog(self, tr("TV movie productions"), tr("Companies whose films are TV movies (Hallmark, Reel One Entertainment, Johnson Production Group...). Each production gets its own "
                                                          "folder. Films are recognised through the studio column (Wikidata); Hallmark films are also recognised through the Hallmark list."),
                      self.config["tv_movies"]["productions"], statistics(rows)["studios"],
@@ -771,13 +834,14 @@ class Application:
     def dialog_categories(self) -> None:
         if (rows := self._rows()) is None:
             return
+        rows = self._scope_rows(rows)
         csv = self._csv_path()
 
         def done(changes):
             self._apply_changes(changes)
             columns, all_rows = read_csv(csv)  # the "Classic" genre is kept up to date in the inventory
             rules = self._rules()
-            if rules and sync_classics(all_rows, rules.classic_votes, rules.classic_rating):
+            if rules and sync_classics(self._scope_rows(all_rows), rules.classic_votes, rules.classic_rating):
                 write_csv(csv, columns, all_rows)
                 self._write(tr('Genre "Classic" updated in the inventory.') + "\n", "ok")
                 self.refresh_stats()
@@ -791,6 +855,7 @@ class Application:
             return
         if (rows := self._rows(("imdb_id",))) is None:
             return
+        rows = self._scope_rows(rows)
         catalog, owned = hallmark.series_catalog(), {}
         for film in filter(is_film_row, rows):
             entry = hallmark.lookup(film)
@@ -941,8 +1006,12 @@ class Application:
             rules = Rules(self.config)
             if (rows := self._rows()) is None:
                 return None
-            sync_classics(rows, rules.classic_votes, rules.classic_rating)
-            return make_plan(rows, rules, Path(self.v_destination.get().strip() or library), load_lists(self.config, csv), load_choices(csv.with_name(CHOICES_NAME)))
+            source = Path(self.v_classification_source.get().strip()) if self.v_classification_source.get().strip() else None
+            target_rows = [row for row in rows if is_film_row(row) and source.resolve() in Path(row["full_path"]).resolve().parents] if source else rows
+            sync_classics(target_rows, rules.classic_votes, rules.classic_rating)
+            root = source or Path(self.v_destination.get().strip() or library)
+            return make_plan(rows, rules, root, load_lists(self.config, csv),
+                             load_choices(self._choices_file()), source)
         except (ConfigError, ValueError) as error:
             self._warn(str(error))
             return None
@@ -956,7 +1025,16 @@ class Application:
             return
         if not self._ensure_lists():
             return
-        arguments: list = ["run", csv, "--root", self.v_destination.get().strip() or library, "--library", library]
+        source_text = self.v_classification_source.get().strip()
+        source = Path(source_text) if source_text else None
+        if source and (not source.is_dir() or (source.resolve() != library.resolve() and library.resolve() not in source.resolve().parents)):
+            self._warn(tr("Choose an existing folder inside the films folder."))
+            return
+        root = source or Path(self.v_destination.get().strip() or library)
+        arguments: list = ["run", csv, "--root", root, "--library", library,
+                          "--config", self._config_file(), "--choices", self._choices_file()]
+        if source:
+            arguments += ["--source", source]
         if self.v_remove_empty.get():
             arguments.append("--remove-empty-folders")
         if apply:
@@ -984,7 +1062,7 @@ class Application:
         if not plan.ambiguous:
             messagebox.showinfo(tr("Ambiguous films"), tr("No ambiguous film with your current settings."))
             return
-        file = self._csv_path().with_name(CHOICES_NAME)
+        file = self._choices_file()
 
         def done(choices: dict) -> None:
             save_choices(file, choices)

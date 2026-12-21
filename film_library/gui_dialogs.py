@@ -288,7 +288,7 @@ class CategoriesDialog(Dialog):
                                                          "it, the film is ambiguous and you choose. The list order only matters when you ask to take the first category "
                                                          "in case of ambiguity. On the right: the genres of YOUR inventory (double-click to make a category)."),
                          size="1180x820", minimum=(980, 700))
-        self.stats, self.rows, self.callback = stats, rows, callback
+        self.stats, self.rows, self.callback, self.config = stats, rows, callback, config
         self.categories = [dict(c, genres=list(c["genres"])) for c in config["categories"]]
         self.suggestions: list = []
         self.body.columnconfigure(0, weight=1)
@@ -299,11 +299,12 @@ class CategoriesDialog(Dialog):
         left.columnconfigure(0, weight=1)
         left.rowconfigure(1, weight=1)
         self.heading(left, tr("My categories")).grid(row=0, column=0, sticky="w")
-        columns = ("name", "genres", "match", "priority")
+        columns = ("name", "genres", "match", "films", "priority")
         self.table = ttk.Treeview(left, columns=columns, show="headings", selectmode="browse", height=11)
-        for column, label, width in (("name", tr("Folder"), 170), ("genres", tr("Genres"), 260), ("match", tr("Match"), 130), ("priority", tr("Priority"), 70)):
+        for column, label, width in (("name", tr("Folder"), 150), ("genres", tr("Genres"), 230), ("match", tr("Match"), 110),
+                                     ("films", tr("Films"), 70), ("priority", tr("Priority"), 70)):
             self.table.heading(column, text=label)
-            self.table.column(column, width=width, anchor="w" if column != "priority" else "center")
+            self.table.column(column, width=width, anchor="center" if column in {"films", "priority"} else "w")
         self.table.grid(row=1, column=0, sticky="nsew", pady=(2, 6))
         self.table.bind("<Double-Button-1>", lambda _e: self.edit())
         buttons = tk.Frame(left, bg=C["bg"])
@@ -360,13 +361,24 @@ class CategoriesDialog(Dialog):
         self.table.delete(*self.table.get_children())
         for index, category in enumerate(self.categories):
             self.table.insert("", "end", iid=str(index), values=(category["name"], ", ".join(genre_label(g) for g in category["genres"]),
-                                                                  tr("all of") if category["match"] == "all" else tr("any of"), category["priority"]))
+                                                                  tr("all of") if category["match"] == "all" else tr("any of"),
+                                                                  self._category_count(category), category["priority"]))
         if select is not None and self.categories:
             self.table.selection_set(str(max(0, min(select, len(self.categories) - 1))))
 
     def _selected(self) -> int | None:
         selection = self.table.selection()
         return int(selection[0]) if selection else None
+
+    def _category_count(self, category: dict) -> int:
+        rules = Rules({**self.config, "categories": self.categories})
+        count = 0
+        for film in self.rows:
+            if not film.get("imdb_id", "").strip():
+                continue
+            if category["name"] in rules.possible_categories(rules.film_genres(film)):
+                count += 1
+        return count
 
     def _open_editor(self, category: dict | None, callback) -> None:
         CategoryEditDialog(self.app, self, category, self.stats["genres"], callback)

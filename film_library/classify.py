@@ -48,7 +48,7 @@ from classification import (
     CHOICES_NAME, CONFIG_NAME, DEFAULTS, ConfigError, Rules, count_classics, genre_suggestions, load_choices, load_config,
     make_plan, save_config, statistics, sync_classics,
 )
-from common import add_columns, read_csv, remove_empty_dirs, write_csv
+from common import add_columns, is_film_row, read_csv, remove_empty_dirs, write_csv
 from tv_lists import SOURCES, load_lists
 from tv_lookup import CACHE_NAME as SITES_CACHE, candidates, pending
 
@@ -123,11 +123,16 @@ def command_template(args: argparse.Namespace) -> None:
 # --------------------------------------------------------------------------
 
 def command_run(args: argparse.Namespace) -> None:
+    if args.source and not args.source.is_dir():
+        fail(f"source folder not found: {args.source}")
     rules = load_rules(args)
     columns, rows = load_inventory(args.inventory)
     add_columns(columns, rows, ["classification_folder"])  # in memory; written only with --apply
 
-    changed = sync_classics(rows, rules.classic_votes, rules.classic_rating)
+    scope = args.source.resolve() if args.source else None
+    root = scope if scope else args.root
+    target_rows = [row for row in rows if is_film_row(row) and scope in Path(row["full_path"]).resolve().parents] if scope else rows
+    changed = sync_classics(target_rows, rules.classic_votes, rules.classic_rating)
     if changed:
         print(f'Genre "Classic" updated for {changed} film(s) (saved with --apply).')
 
@@ -149,7 +154,7 @@ def command_run(args: argparse.Namespace) -> None:
             print(f"{len(unchecked)} film(s) could be Hallmark / Reel One TV movies but were not looked up on the channel websites: python tv_lookup.py check {args.inventory}")
 
     try:
-        plan = make_plan(rows, rules, args.root, lists, load_choices(args.choices or args.inventory.with_name(CHOICES_NAME)))
+        plan = make_plan(rows, rules, root, lists, load_choices(args.choices or args.inventory.with_name(CHOICES_NAME)), args.source)
     except ConfigError as error:
         fail(str(error))
 
@@ -177,7 +182,7 @@ def command_run(args: argparse.Namespace) -> None:
             print(f"  ... and {len(plan.ambiguous) - 40} more")
         print('Choose in the graphical interface ("Ambiguous films...") or in classification_choices.json, or give the categories different priorities.')
 
-    protected = [args.root]
+    protected = [root]
     if args.remove_empty_folders:
         would_remove = remove_empty_dirs({m.old.parent for m in plan.moves}, protected=protected, limit=args.library, apply=False, removed_files=[m.old for m in plan.moves])
         print(f"{len(would_remove)} folder(s) would become empty and be removed.")
@@ -225,6 +230,7 @@ def parse_arguments() -> argparse.Namespace:
     commands.choices["list"].add_argument("--min-films", type=int, default=5, help="only show genres concerning at least this number of films (default: 5)")
     run = commands.choices["run"]
     run.add_argument("--root", type=Path, required=True, help="destination folder (created if needed)")
+    run.add_argument("--source", type=Path, default=None, help="classify only files inside this folder (including subfolders)")
     run.add_argument("--hallmark", type=Path, default=None, help=f"Hallmark list (default: {SOURCES['hallmark']['file']} next to the inventory)")
     run.add_argument("--choices", type=Path, default=None, help=f"answers for ambiguous films (default: {CHOICES_NAME} next to the CSV)")
     run.add_argument("--remove-empty-folders", action="store_true", help="remove the source folders left empty")

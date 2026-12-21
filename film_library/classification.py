@@ -436,7 +436,8 @@ def film_studios(film: dict, lists: dict) -> tuple[list[str], dict]:
     return list(entries) + checked + separate_studios(film.get("studio", ""))[0], entries
 
 
-def make_plan(rows: list[dict], rules: Rules, root: Path, lists: dict | None = None, choices: dict | None = None) -> Plan:
+def make_plan(rows: list[dict], rules: Rules, root: Path, lists: dict | None = None, choices: dict | None = None,
+              source: Path | None = None) -> Plan:
     """Compute the move of every film of the inventory. Touches no file.
 
     `lists` is {production name: tv_lists.TvList} (Hallmark, Disney Channel), or None. Also fills the
@@ -460,7 +461,11 @@ def make_plan(rows: list[dict], rules: Rules, root: Path, lists: dict | None = N
             reserved.add(new)
             plan.moves.append(Move(film, path, new, target.as_posix()))
 
+    source = source.resolve() if source else None
     for film in filter(is_film_row, rows):
+        path = Path(film["full_path"])
+        if source and source not in path.resolve().parents:
+            continue
         if film.get("origin_path"):  # being sorted by manage_duplicates.py
             plan.counters["sorting"] += 1
             continue
