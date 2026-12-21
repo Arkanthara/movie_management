@@ -8,12 +8,14 @@ import gzip
 import io
 import json
 import re
+import struct
 import sys
 import unicodedata
 from collections import defaultdict
 from pathlib import Path
 
 VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".mov", ".wmv", ".m4v", ".mpg", ".mpeg", ".ts", ".flv", ".webm"}
+TSV_PROGRESS_INTERVAL = 100_000
 
 # Tracked languages: display name -> (short code used in file names, ISO 639-1 / 639-2 (B and T) codes found in video files).
 # The order is the display order. To track one more language, add a line here.
@@ -294,10 +296,27 @@ def read_tsv(path: Path, progress: bool = False):
     """Iterate over an IMDb .tsv.gz file line by line (without loading it all in memory)."""
     with gzip.open(path, "rt", encoding="utf-8", newline="") as file:
         # QUOTE_NONE: IMDb titles contain quotation marks that are not CSV quoting.
+        uncompressed_size = 0
+        compressed_size = 0
+        if progress:
+            compressed_size = path.stat().st_size
+            with path.open("rb") as compressed:
+                compressed.seek(-4, 2)
+                uncompressed_size = struct.unpack("<I", compressed.read(4))[0]
+            print("PROGRESS scan=0", flush=True)
+        number = 0
         for number, row in enumerate(csv.DictReader(file, delimiter="\t", quoting=csv.QUOTE_NONE), 1):
             yield row
-            if progress and number % 1_000_000 == 0:
-                print(f"PROGRESS rows={path.name} count={number:,}", flush=True)
+            if progress and number % TSV_PROGRESS_INTERVAL == 0:
+                position = file.buffer.tell()
+                if uncompressed_size and position <= uncompressed_size:
+                    fraction = position / uncompressed_size
+                else:
+                    fraction = file.buffer.fileobj.tell() / compressed_size if compressed_size else 0.0
+                fraction = min(0.99, max(0.0, fraction))
+                print(f"PROGRESS scan={fraction:.6f}", flush=True)
+        if progress:
+            print("PROGRESS scan=1", flush=True)
 
 
 def _upgrade_legacy(columns: list[str], rows: list[dict]) -> list[str]:

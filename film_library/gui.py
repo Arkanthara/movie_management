@@ -257,7 +257,8 @@ class Application:
         right = tk.Frame(body, bg=C["bg"])
         right.grid(row=0, column=1, sticky="nsew")
         right.columnconfigure(0, weight=1)
-        right.rowconfigure(3, weight=1)
+        right.rowconfigure(1, weight=1, minsize=200)
+        right.rowconfigure(3, weight=2, minsize=160)
 
         tiles = tk.Frame(right, bg=C["bg"])
         tiles.grid(row=0, column=0, sticky="ew")
@@ -277,18 +278,39 @@ class Application:
             self.tiles[key], self.tile_captions[key] = number, label
 
         self.panel_area = tk.Frame(right, bg=C["panel"], highlightthickness=1, highlightbackground=C["line"])
-        self.panel_area.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        self.panel_area.grid(row=1, column=0, sticky="nsew", pady=(10, 0))
         self.panel_area.columnconfigure(0, weight=1)
+        self.panel_area.rowconfigure(0, weight=1)
+        self.panel_canvas = tk.Canvas(self.panel_area, bg=C["panel"], highlightthickness=0, borderwidth=0)
+        self.panel_canvas.grid(row=0, column=0, sticky="nsew")
+        panel_scroll = ttk.Scrollbar(self.panel_area, orient="vertical", command=self.panel_canvas.yview)
+        panel_scroll.grid(row=0, column=1, sticky="ns")
+        self.panel_canvas.configure(yscrollcommand=panel_scroll.set)
+        self.panel_container = tk.Frame(self.panel_canvas, bg=C["panel"])
+        self.panel_container.columnconfigure(0, weight=1)
+        self.panel_window = self.panel_canvas.create_window((0, 0), window=self.panel_container, anchor="nw")
+        self.panel_container.bind("<Configure>", lambda _e: self.panel_canvas.configure(scrollregion=self.panel_canvas.bbox("all")))
+
+        def resize_panel(event):
+            self.panel_canvas.itemconfigure(self.panel_window, width=event.width)
+            for description in self.descriptions:
+                description.config(wraplength=max(300, event.width - 60))
+        self.panel_canvas.bind("<Configure>", resize_panel)
+
+        def panel_wheel(event):
+            self.panel_canvas.yview_scroll(-int(event.delta / 120), "units")
+        self.panel_canvas.bind("<Enter>", lambda _e: self.panel_canvas.bind_all("<MouseWheel>", panel_wheel))
+        self.panel_canvas.bind("<Leave>", lambda _e: self.panel_canvas.unbind_all("<MouseWheel>"))
+
         self.panels: dict[str, tk.Frame] = {}
         self.descriptions: list[tk.Label] = []
         builders = {"inventory": self._panel_inventory, "imdb": self._panel_imdb, "rename": self._panel_rename,
                     "duplicates": self._panel_duplicates, "organize": self._panel_organize, "undo": self._panel_undo}
         for key, *_ in STEPS:
-            frame = tk.Frame(self.panel_area, bg=C["panel"])
+            frame = tk.Frame(self.panel_container, bg=C["panel"])
             frame.grid(row=0, column=0, sticky="nsew", padx=16, pady=12)
             builders[key](frame)
             self.panels[key] = frame
-        self.panel_area.bind("<Configure>", lambda e: [d.config(wraplength=max(300, e.width - 60)) for d in self.descriptions])
 
         progress = tk.Frame(right, bg=C["bg"])
         progress.grid(row=2, column=0, sticky="ew", pady=(10, 0))
@@ -1141,25 +1163,35 @@ class Application:
             self.l_status.config(text=line.rstrip("."), fg=C["mauve"])
 
     def track_phases(self, line: str) -> None:
-        """The IMDb search announces its number of phases ("PROGRESS phases=6"), then each dataset reading starts one."""
+        """Map IMDb dataset scans and studio lookups onto one staged progress bar."""
         state = self.tracker_state
         if match := re.match(r"PROGRESS phases=(\d+)", line):
             state["total"] = int(match[1])
+            state["phase"] = 0
+            state["fraction"] = 0.0
             self.last_output_text = tr("Starting IMDb lookup")
         elif re.match(r"Reading ", line):
             state["phase"] += 1
-            self.last_output_text = line.rstrip(".")
-            self.bar.determinate(min(0.97, (state["phase"] - 1) / state["total"] + 0.02))
-            self.l_status.config(text=tr("Phase {phase} / {total}: {text}", phase=state["phase"], total=state["total"], text=line.rstrip(".")), fg=C["mauve"])
+            self.last_output_text = tr("Starting IMDb lookup")
+            total = max(1, state["total"])
+            self.bar.determinate(0.9 * (state["phase"] - 1) / total)
+        elif match := re.match(r"PROGRESS scan=([0-9.]+)", line):
+            self.last_output_text = tr("Starting IMDb lookup")
+            scan_fraction = min(1.0, float(match[1]))
+            total = max(1, state["total"])
+            fraction = 0.9 * (state["phase"] - 1 + scan_fraction) / total
+            state["fraction"] = max(state.get("fraction", 0.0), fraction)
+            self.bar.determinate(state["fraction"])
         elif line.startswith("Studios:"):
             self.last_output_text = line
-            self.l_status.config(text=line, fg=C["mauve"])
+            if match := re.match(r"Studios: (\d+)/(\d+)", line):
+                fraction = 0.9 + 0.1 * int(match[1]) / max(1, int(match[2]))
+            else:
+                fraction = 0.9
+            state["fraction"] = max(state.get("fraction", 0.0), fraction)
+            self.bar.determinate(state["fraction"])
         elif line.startswith("Wikidata:"):
             self.last_output_text = line
-            self.l_status.config(text=line, fg=C["mauve"])
-        elif match := re.match(r"PROGRESS rows=(\S+) count=(.+)", line):
-            self.last_output_text = tr("Reading {file}: {rows} rows scanned", file=match[1], rows=match[2])
-            self.l_status.config(text=self.last_output_text, fg=C["mauve"])
 
     # ---------------------------------------------------------------- dashboard
     def refresh_stats(self) -> None:
@@ -1197,6 +1229,7 @@ class Application:
         self.selected_step = key
         for other, panel in self.panels.items():  # only the chosen panel takes room
             panel.grid() if other == key else panel.grid_remove()
+        self.panel_canvas.yview_moveto(0)
         if key == "undo":
             self.refresh_histories()
         self._paint_rail()
@@ -1319,9 +1352,21 @@ class Application:
             self.b_stop.set_enabled(busy)
 
     def stop(self) -> None:
-        if self.process and messagebox.askyesno(tr("Stop"), tr("Stop the running step?\n\nIf files were being moved, run a preview again to see where things stand.")):
-            self.interrupted = True
-            self.process.terminate()
+        process = self.process
+        if not process or process.poll() is not None:
+            return
+        self.interrupted = True
+        self.b_stop.set_enabled(False)
+        self.l_status.config(text=tr("Stopping…"), fg=C["amber"])
+        self._write(tr("Stopping the running step...") + "\n", "warn")
+        try:
+            process.terminate()
+        except OSError as error:
+            self.interrupted = False
+            self.b_stop.set_enabled(True)
+            message = tr("Could not stop: {error}", error=error)
+            self.l_status.config(text=message, fg=C["red"])
+            self._write(message + "\n", "err")
 
     def _pump(self) -> None:
         try:
@@ -1342,6 +1387,10 @@ class Application:
     def _handle_line(self, line: str) -> None:
         self.last_output_at, self.last_output_text = time.monotonic(), line or self.last_output_text
         if line.startswith("PROGRESS "):
+            if self.tracker:
+                self.tracker(line)
+            return
+        if self.running_step == "imdb" and line.startswith("Reading "):
             if self.tracker:
                 self.tracker(line)
             return

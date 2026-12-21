@@ -63,8 +63,12 @@ FRENCH = {
     "Missing files, or files older than {days} days, will be downloaded from datasets.imdbws.com (up to about 1 GB) into:\n{folder}\n\nContinue?":
         "Les fichiers manquants, ou vieux de plus de {days} jours, seront téléchargés depuis datasets.imdbws.com (jusqu'à environ 1 Go) dans :\n{folder}\n\nContinuer ?",
     "Enter the folder where the IMDb datasets are saved (field \"IMDb datasets folder\").": "Indiquez le dossier où enregistrer les datasets IMDb (champ « Dossier des datasets IMDb »).",
-    "Downloading: {done} / {total} MB": "Téléchargement : {done} / {total} Mo", "Phase {phase} / {total}: {text}": "Phase {phase} / {total} : {text}",
+    "Downloading: {done} / {total} MB": "Téléchargement : {done} / {total} Mo", "Phase {phase} / {total}: {activity}": "Phase {phase} / {total} : {activity}",
     "Reading {file}: {rows} rows scanned": "Lecture de {file} : {rows} lignes parcourues",
+    "Reading IMDb data: {file}": "Lecture des données IMDb : {file}",
+    "Stopping…": "Arrêt en cours…",
+    "Stopping the running step...": "Arrêt de l'étape en cours...",
+    "Could not stop: {error}": "Impossible d'arrêter : {error}",
     "Starting IMDb lookup": "Début de la recherche IMDb",
     "Still running: {activity} (no output for {seconds} s)": "Toujours en cours : {activity} (aucun retour depuis {seconds} s)",
     # --- step 3, 4
