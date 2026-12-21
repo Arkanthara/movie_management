@@ -38,7 +38,7 @@ from datetime import date
 from pathlib import Path
 
 from classification import CONFIG_NAME, ConfigError, Rules, film_studios, load_config, separate_studios
-from common import add_columns, is_film_row, normalize, read_csv, status_usable, write_csv
+from common import add_columns, film_titles, is_film_row, normalize, read_csv, status_usable, write_csv
 from http_polite import Blocked, PoliteClient, RateLimited, Unreachable
 from tv_lists import load_lists
 
@@ -59,12 +59,20 @@ def slugs(title: str) -> list[str]:
     return [s for i, s in enumerate(found) if s and s not in found[:i]]
 
 
+def film_slugs(film: dict) -> list[str]:
+    result = []
+    for title in film_titles(film):
+        for slug in slugs(title):
+            if slug not in result:
+                result.append(slug)
+    return result
+
+
 def candidates(rows: list[dict], rules: Rules, lists: dict) -> list[dict]:
     """Films that deserve a look on the TV channel websites (see the header of this file)."""
     result = []
     for film in filter(is_film_row, rows):
-        title = film.get("title_en") or film.get("title_fr")
-        if not title or film.get("episode") or film.get("tv_production") or not status_usable(film.get("imdb_status", "")):
+        if not film_titles(film) or film.get("episode") or film.get("tv_production") or not status_usable(film.get("imdb_status", "")):
             continue
         if film.get("imdb_type", "tvMovie") not in ("", "tvMovie"):
             continue
@@ -112,7 +120,7 @@ class SiteChecker:
     def production_of(self, film: dict) -> str:
         """"Hallmark", "Reel One Entertainment"... or "" (sites tried in order). Raises RateLimited / Blocked / Unreachable."""
         for production, template in self.sites:
-            for slug in slugs(film.get("title_en") or film["title_fr"]):
+            for slug in film_slugs(film):
                 url, key = template.format(slug=slug), f"{production}|{slug}"
                 if key not in self.cache or self.refresh:
                     if self.client.requests >= self.limit:
@@ -134,7 +142,7 @@ def pending(films: list[dict], rules: Rules, cache_file: Path) -> list[dict]:
         cache = {}
     unknown = []
     for film in films:
-        keys = [f"{production}|{slug}" for production, _ in rules.site_checks for slug in slugs(film.get("title_en") or film["title_fr"])]
+        keys = [f"{production}|{slug}" for production, _ in rules.site_checks for slug in film_slugs(film)]
         if not any(cache.get(k, {}).get("found") for k in keys) and not all(k in cache for k in keys):
             unknown.append(film)
     return unknown

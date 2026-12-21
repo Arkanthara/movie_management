@@ -62,7 +62,7 @@ Lists the **video files** (sub-folders included; recycle bins are ignored) with 
 python find_imdb_ids.py films.csv --imdb-dir ./imdb
 ```
 
-Finds the IMDb ID of every film from its file name and fills `imdb_id`, `imdb_status`, `title_fr`, `title_en`, `year`, `genres`, `rating`, `votes`, `studio`.
+Finds the IMDb ID of every film from its file name and fills `imdb_id`, `imdb_status`, `title_fr`, `title_en`, all IMDb title alternatives, `year`, `genres`, `rating`, `votes`, `studio`.
 
 `imdb_status` is `automatic` (single match), `to check` (the script hesitates: its best proposal is in `imdb_id`, other candidates in `other_candidates`, the reason in `reason`) or `verified` (checked or fixed by you). **To fix a film**: edit `imdb_id` (an ID or an IMDb URL), or write `ok` in `imdb_status` to confirm the proposal, then run the command again. Only `automatic` and `verified` films are renamed or moved.
 
@@ -158,7 +158,7 @@ Understands the histories of renaming, organizing, duplicates (`gather` and `res
 | `name`, `folder`, `full_path`, `size_mb` | step 1 | The file. |
 | `audio_languages`, `other_audio_languages`, `subtitles`, `other_subtitles` | step 1 | Tracked languages (French, English, German: `KNOWN_LANGUAGES` in `common.py`) and the others. |
 | `imdb_id`, `imdb_status`, `previous_imdb_id`, `reason`, `other_candidates` | step 2 | The match and its control columns. |
-| `episode`, `title_fr`, `title_en`, `year`, `imdb_type` | step 2 | `S01E04` for an episode; titles and year from IMDb; IMDb type (`movie`, `tvMovie`, `video`...). |
+| `episode`, `title_fr`, `title_en`, `title_aliases`, `year`, `imdb_type` | step 2 | `S01E04` for an episode; preferred titles, all IMDb title alternatives by language, year and IMDb type (`movie`, `tvMovie`, `video`...). |
 | `genres`, `rating`, `votes` | step 2 | IMDb genres (English, plus `Classic`), rating and number of votes. |
 | `studio` | step 2 | Network and production companies (Wikidata); `(distrib.)` marks a distributor-only answer. |
 | `tv_production` | `tv_lookup.py` | `Hallmark` or `Reel One Entertainment` when a channel website knows the film. |

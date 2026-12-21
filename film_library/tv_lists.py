@@ -39,7 +39,7 @@ from collections import Counter, defaultdict
 from html.parser import HTMLParser
 from pathlib import Path
 
-from common import extract_imdb_id, normalize, read_csv, write_csv
+from common import extract_imdb_id, film_titles, normalize, read_csv, write_csv
 from filename_parser import parse_filename
 from http_polite import PoliteClient, RateLimited, Unreachable
 
@@ -324,7 +324,7 @@ class TvList:
         entry = self.by_imdb.get(extract_imdb_id(film.get("imdb_id", "")))
         if entry:
             return entry
-        titles = {normalize(t) for t in (film.get("title_en", ""), film.get("title_fr", ""), *parse_filename(film.get("name", "")).titles) if t}
+        titles = {normalize(t) for t in (*film_titles(film), *parse_filename(film.get("name", "")).titles) if t}
         candidates = {id(e): e for t in titles for e in self.by_title.get(t, [])}.values()
         year = int(film["year"]) if str(film.get("year", "")).isdigit() else None
         if year:

@@ -64,6 +64,9 @@ FRENCH = {
         "Les fichiers manquants, ou vieux de plus de {days} jours, seront téléchargés depuis datasets.imdbws.com (jusqu'à environ 1 Go) dans :\n{folder}\n\nContinuer ?",
     "Enter the folder where the IMDb datasets are saved (field \"IMDb datasets folder\").": "Indiquez le dossier où enregistrer les datasets IMDb (champ « Dossier des datasets IMDb »).",
     "Downloading: {done} / {total} MB": "Téléchargement : {done} / {total} Mo", "Phase {phase} / {total}: {text}": "Phase {phase} / {total} : {text}",
+    "Reading {file}: {rows} rows scanned": "Lecture de {file} : {rows} lignes parcourues",
+    "Starting IMDb lookup": "Début de la recherche IMDb",
+    "Still running: {activity} (no output for {seconds} s)": "Toujours en cours : {activity} (aucun retour depuis {seconds} s)",
     # --- step 3, 4
     "3 · Rename the films": "3 · Renommer les films",
     "Renames each film to \"French title - English title (year) [audio] [SUB subtitles]\". Only films whose ID is \"automatic\" or \"verified\" are concerned. The preview writes nothing; \"apply\" renames and keeps a history.":

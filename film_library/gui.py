@@ -133,6 +133,8 @@ class Application:
         self.update_rail = True
         self.is_preview = False
         self.started = 0.0
+        self.last_output_at = 0.0
+        self.last_output_text = ""
         self.previews: set[str] = set()
         self.tracker = None
         self.tracker_state: dict = {}
@@ -1143,12 +1145,21 @@ class Application:
         state = self.tracker_state
         if match := re.match(r"PROGRESS phases=(\d+)", line):
             state["total"] = int(match[1])
+            self.last_output_text = tr("Starting IMDb lookup")
         elif re.match(r"Reading ", line):
             state["phase"] += 1
+            self.last_output_text = line.rstrip(".")
             self.bar.determinate(min(0.97, (state["phase"] - 1) / state["total"] + 0.02))
             self.l_status.config(text=tr("Phase {phase} / {total}: {text}", phase=state["phase"], total=state["total"], text=line.rstrip(".")), fg=C["mauve"])
         elif line.startswith("Studios:"):
+            self.last_output_text = line
             self.l_status.config(text=line, fg=C["mauve"])
+        elif line.startswith("Wikidata:"):
+            self.last_output_text = line
+            self.l_status.config(text=line, fg=C["mauve"])
+        elif match := re.match(r"PROGRESS rows=(\S+) count=(.+)", line):
+            self.last_output_text = tr("Reading {file}: {rows} rows scanned", file=match[1], rows=match[2])
+            self.l_status.config(text=self.last_output_text, fg=C["mauve"])
 
     # ---------------------------------------------------------------- dashboard
     def refresh_stats(self) -> None:
@@ -1282,6 +1293,7 @@ class Application:
             self._write(tr("Could not start: {error}", error=error) + "\n", "err")
             return
         self.interrupted, self.running_step, self.started, self.update_rail = False, key, time.time(), rail
+        self.last_output_at, self.last_output_text = time.monotonic(), tr("Starting…")
         self.after_success, self.is_preview = after_success, preview
         self.tracker, self.tracker_state = tracker, {"phase": 0, "total": 6}
         self.set_status(key, "running")
@@ -1291,9 +1303,13 @@ class Application:
         threading.Thread(target=self._read_output, args=(self.process,), daemon=True).start()
 
     def _read_output(self, process: subprocess.Popen) -> None:
-        for line in process.stdout:
-            self.queue.put(("line", line.rstrip("\r\n")))
-        self.queue.put(("end", process.wait()))
+        try:
+            for line in process.stdout:
+                self.queue.put(("line", line.rstrip("\r\n")))
+        except OSError as error:
+            self.queue.put(("line", f"Output reader error: {error}"))
+        finally:
+            self.queue.put(("end", process.wait()))
 
     def _lock(self, busy: bool) -> None:
         for button in self.action_buttons:
@@ -1317,9 +1333,14 @@ class Application:
         if self.process and self.l_time.winfo_exists():
             elapsed = int(time.time() - self.started)
             self.l_time.config(text=f"{elapsed // 60:02d}:{elapsed % 60:02d}")
+            silent = int(time.monotonic() - self.last_output_at)
+            if silent >= 20:
+                self.l_status.config(text=tr("Still running: {activity} (no output for {seconds} s)",
+                                             activity=self.last_output_text[:90], seconds=silent), fg=C["amber"])
         self.root.after(60, self._pump)
 
     def _handle_line(self, line: str) -> None:
+        self.last_output_at, self.last_output_text = time.monotonic(), line or self.last_output_text
         if line.startswith("PROGRESS "):
             if self.tracker:
                 self.tracker(line)

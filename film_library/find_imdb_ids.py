@@ -3,7 +3,7 @@
 
 Columns added to the inventory:
     imdb_id, imdb_status, previous_imdb_id, reason, other_candidates, episode,
-    title_fr, title_en, year, imdb_type, genres, rating, votes, studio
+    title_fr, title_en, title_aliases, year, imdb_type, genres, rating, votes, studio
 
 The imdb_status column is:
     - "automatic": a single film matches, the ID is considered sure;
@@ -33,6 +33,7 @@ Example:
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -45,7 +46,7 @@ from studios import CACHE_NAME, LOCAL_NAME, find_studios
 CONFIRMATION_WORDS = {"ok", "yes", "oui", "verified", "verifie", "valid", "valide"}
 
 SEARCH_COLUMNS = ["imdb_id", "imdb_status", "previous_imdb_id", "reason", "other_candidates"]
-RECORD_COLUMNS = ["title_fr", "title_en", "year", "imdb_type", "genres", "rating", "votes"]
+RECORD_COLUMNS = ["title_fr", "title_en", "title_aliases", "year", "imdb_type", "genres", "rating", "votes"]
 ALL_COLUMNS = SEARCH_COLUMNS + ["episode"] + RECORD_COLUMNS + ["studio"]
 LATE_COLUMNS = {"genres", "rating", "votes", "imdb_type"}  # added after the first version: filled without redoing the titles
 
@@ -106,10 +107,11 @@ def fill_records(films: list[dict], folder: Path, titles: bool = True) -> None:
         record = records.get(film["imdb_id"])
         if record is None:
             print(f"Warning: {film['imdb_id']} not found in the IMDb datasets ({film['name']})", file=sys.stderr)
-            record = {"primary": "", "year": "", "fr": None, "en": None, "genres": "", "rating": "", "votes": "", "type": ""}
+            record = {"primary": "", "year": "", "fr": None, "en": None, "aliases": {}, "genres": "", "rating": "", "votes": "", "type": ""}
         film.update(genres=record["genres"], rating=record["rating"], votes=record["votes"], imdb_type=record.get("type", ""))
         if titles:
-            film.update(title_fr=record["fr"] or "", title_en=record["en"] or record["primary"], year=record["year"])
+            film.update(title_fr=record["fr"] or "", title_en=record["en"] or record["primary"],
+                        title_aliases=json.dumps(record.get("aliases", {}), ensure_ascii=False), year=record["year"])
 
 
 def fill_studios(films: list[dict], csv_file: Path, redo_empty: bool = False, refresh_all: bool = False) -> None:
@@ -168,7 +170,7 @@ def main() -> None:
         changed |= {id(film) for film in to_search if film["imdb_id"]}
 
     # 3. Full record for every film that has an ID but no (or no longer an up-to-date) record.
-    to_fill = [f for f in films if f["imdb_id"] and (id(f) in changed or not (f["title_fr"] or f["title_en"] or f["year"]))]
+    to_fill = [f for f in films if f["imdb_id"] and (id(f) in changed or not (f["title_fr"] or f["title_en"] or f["year"]) or not f.get("title_aliases"))]
     if to_fill:
         if not to_search:
             print("PROGRESS phases=3", flush=True)

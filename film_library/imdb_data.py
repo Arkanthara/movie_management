@@ -133,7 +133,7 @@ def load_index(folder: Path, searched_titles: set[str]) -> Index:
     titles: dict[str, set[str]] = defaultdict(set)
 
     print("Reading title.basics...")
-    for row in read_tsv(folder / "title.basics.tsv.gz"):
+    for row in read_tsv(folder / "title.basics.tsv.gz", progress=True):
         if row["titleType"] not in useful_types:
             continue
         imdb_id = row["tconst"]
@@ -144,13 +144,13 @@ def load_index(folder: Path, searched_titles: set[str]) -> Index:
                 titles[normalized].add(imdb_id)
 
     print("Reading title.akas (alternative titles, the longest part)...")
-    for row in read_tsv(folder / "title.akas.tsv.gz"):
+    for row in read_tsv(folder / "title.akas.tsv.gz", progress=True):
         if row["titleId"] in infos and (normalized := normalize(row["title"])) in searched_titles:
             titles[normalized].add(row["titleId"])
 
     print("Reading title.ratings...")
     candidates = set().union(*titles.values()) if titles else set()
-    votes = {row["tconst"]: int(row["numVotes"]) for row in read_tsv(folder / "title.ratings.tsv.gz") if row["tconst"] in candidates}
+    votes = {row["tconst"]: int(row["numVotes"]) for row in read_tsv(folder / "title.ratings.tsv.gz", progress=True) if row["tconst"] in candidates}
     return Index(infos, titles, votes)
 
 
@@ -162,37 +162,45 @@ def load_records(folder: Path, ids: set[str], with_titles: bool = True) -> dict[
     """
     records: dict[str, dict] = {}
     print("Reading titles and genres (title.basics)...")
-    for row in read_tsv(folder / "title.basics.tsv.gz"):
+    for row in read_tsv(folder / "title.basics.tsv.gz", progress=True):
         if row["tconst"] in ids:
             records[row["tconst"]] = {
                 "primary": row["primaryTitle"], "year": row["startYear"] if row["startYear"].isdigit() else "",
-                "fr": None, "en": None, "genres": format_genres(row["genres"]), "rating": "", "votes": "", "type": row["titleType"],
+                "fr": None, "en": None, "aliases": {}, "genres": format_genres(row["genres"]), "rating": "", "votes": "", "type": row["titleType"],
             }
 
     print("Reading ratings (title.ratings)...")
-    for row in read_tsv(folder / "title.ratings.tsv.gz"):
+    for row in read_tsv(folder / "title.ratings.tsv.gz", progress=True):
         if row["tconst"] in records:
             records[row["tconst"]].update(rating=row["averageRating"], votes=row["numVotes"])
 
     if with_titles:
-        print("Reading French and English titles (title.akas)...")
+        print("Reading alternative titles (title.akas)...")
         best: dict[tuple[str, str], tuple[tuple, str]] = {}  # (id, "fr"/"en") -> (score, title)
-        for row in read_tsv(folder / "title.akas.tsv.gz"):
+        seen: dict[tuple[str, str], set[str]] = defaultdict(set)
+        for row in read_tsv(folder / "title.akas.tsv.gz", progress=True):
             imdb_id, region = row["titleId"], row["region"]
             if imdb_id not in records:
                 continue
+            language = row["language"].lower()
+            if language and language != "\\n":
+                title_key = normalize(row["title"])
+                key = (imdb_id, language)
+                if title_key and title_key not in seen[key]:
+                    seen[key].add(title_key)
+                    records[imdb_id]["aliases"].setdefault(language, []).append(row["title"])
             if region in FRENCH_REGIONS and (region == "FR" or row["language"] == "fr"):
-                language, regions = "fr", FRENCH_REGIONS
+                title_language, regions = "fr", FRENCH_REGIONS
             elif region in ENGLISH_REGIONS:
-                language, regions = "en", ENGLISH_REGIONS
+                title_language, regions = "en", ENGLISH_REGIONS
             else:
                 continue
             # Lowest score = best: preferred region, then IMDb display title, then order.
             score = (regions.index(region), "imdbDisplay" not in row["types"], int(row["ordering"]))
-            if (imdb_id, language) not in best or score < best[(imdb_id, language)][0]:
-                best[(imdb_id, language)] = (score, row["title"])
-        for (imdb_id, language), (_, title) in best.items():
-            records[imdb_id][language] = title
+            if (imdb_id, title_language) not in best or score < best[(imdb_id, title_language)][0]:
+                best[(imdb_id, title_language)] = (score, row["title"])
+        for (imdb_id, title_language), (_, title) in best.items():
+            records[imdb_id][title_language] = title
     return records
 
 

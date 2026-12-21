@@ -61,6 +61,7 @@ def _send(query: str) -> dict:
     request = urllib.request.Request(SPARQL_URL, data=data, headers={"User-Agent": USER_AGENT, "Accept": "application/sparql-results+json"})
     last_error = None
     for attempt in range(1, MAX_TRIES + 1):
+        print(f"Wikidata: sending request (attempt {attempt}/{MAX_TRIES}, timeout 60 s)...", flush=True)
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 return json.loads(response.read().decode("utf-8"))
@@ -71,6 +72,7 @@ def _send(query: str) -> dict:
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
             last_error = error
         if attempt < MAX_TRIES:
+            print(f"Wikidata: request failed ({last_error}); retrying after {5 * attempt} s.", flush=True)
             time.sleep(5 * attempt)
     raise NetworkUnavailable(str(last_error))
 

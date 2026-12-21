@@ -6,6 +6,7 @@ Not meant to be run: it just has to stay in the same folder as the scripts.
 import csv
 import gzip
 import io
+import json
 import re
 import sys
 import unicodedata
@@ -141,6 +142,31 @@ def extract_imdb_id(text: str) -> str:
     return found.group().lower() if found else ""
 
 
+def film_titles(film: dict) -> list[str]:
+    """All known IMDb titles, with English variants first, then French and other languages."""
+    try:
+        aliases = json.loads(film.get("title_aliases", "") or "{}")
+    except (TypeError, ValueError):
+        aliases = {}
+    if not isinstance(aliases, dict):
+        aliases = {}
+
+    def language_titles(language: str) -> list[str]:
+        value = aliases.get(language, [])
+        return value if isinstance(value, list) else [value] if isinstance(value, str) else []
+
+    ordered = [*language_titles("en"), film.get("title_en", ""), *language_titles("fr"), film.get("title_fr", "")]
+    ordered.extend(title for language in aliases if language not in {"en", "fr"} for title in language_titles(language))
+    result, seen = [], set()
+    for title in ordered:
+        title = str(title or "").strip()
+        key = normalize(title)
+        if title and key and key not in seen:
+            seen.add(key)
+            result.append(title)
+    return result
+
+
 # Letters that Unicode decomposition cannot convert (oe, ae, o-slash...): "Cœur" must equal "coeur".
 LIGATURES = str.maketrans({"œ": "oe", "Œ": "OE", "æ": "ae", "Æ": "AE", "ß": "ss", "ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D"})
 
@@ -264,11 +290,14 @@ def add_columns(columns: list[str], rows: list[dict], names: list[str]) -> list[
     return created
 
 
-def read_tsv(path: Path):
+def read_tsv(path: Path, progress: bool = False):
     """Iterate over an IMDb .tsv.gz file line by line (without loading it all in memory)."""
     with gzip.open(path, "rt", encoding="utf-8", newline="") as file:
         # QUOTE_NONE: IMDb titles contain quotation marks that are not CSV quoting.
-        yield from csv.DictReader(file, delimiter="\t", quoting=csv.QUOTE_NONE)
+        for number, row in enumerate(csv.DictReader(file, delimiter="\t", quoting=csv.QUOTE_NONE), 1):
+            yield row
+            if progress and number % 1_000_000 == 0:
+                print(f"PROGRESS rows={path.name} count={number:,}", flush=True)
 
 
 def _upgrade_legacy(columns: list[str], rows: list[dict]) -> list[str]:
