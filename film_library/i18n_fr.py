@@ -69,6 +69,7 @@ FRENCH = {
     "Stopping…": "Arrêt en cours…",
     "Stopping the running step...": "Arrêt de l'étape en cours...",
     "Could not stop: {error}": "Impossible d'arrêter : {error}",
+    "Time spent": "Temps écoulé", "Time remaining": "Temps restant",
     "Starting IMDb lookup": "Début de la recherche IMDb",
     "Still running: {activity} (no output for {seconds} s)": "Toujours en cours : {activity} (aucun retour depuis {seconds} s)",
     # --- step 3, 4

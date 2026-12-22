@@ -39,7 +39,7 @@ from pathlib import Path
 
 from common import STATUS_AUTO, STATUS_CHECK, STATUS_VERIFIED, add_columns, extract_imdb_id, is_film_row, normalize, read_csv, write_csv
 from filename_parser import name_ngrams, parse_filename
-from imdb_data import FILM_TYPES, SERIES_TYPES, datasets_state, describe, load_index, load_records, search_film, search_in_name
+from imdb_data import FILM_TYPES, SERIES_TYPES, Index, datasets_state, describe, load_index, load_records, record_scan_plan, search_film, search_in_name
 from studios import CACHE_NAME, LOCAL_NAME, find_studios
 
 # What can be written in imdb_status to confirm a proposal (compared without accents or case).
@@ -73,8 +73,8 @@ def apply_manual_edits(film: dict) -> bool:
     return False
 
 
-def search_ids(films: list[dict], folder: Path, name_search: bool) -> None:
-    """Search the IMDb ID of the given films and fill imdb_id, imdb_status and the control columns."""
+def search_ids(films: list[dict], folder: Path, name_search: bool) -> Index:
+    """Search the IMDb IDs and return the index for reusing its metadata."""
     parsed = [parse_filename(film["name"]) for film in films]
     sequences = [name_ngrams(film["name"]) if (name_search and not p.episode) else [] for film, p in zip(films, parsed)]
     searched = {normalize(t) for p in parsed for t in p.titles} | {s for seq in sequences for s in seq}
@@ -98,11 +98,12 @@ def search_ids(films: list[dict], folder: Path, name_search: bool) -> None:
             other_candidates="" if sure else " | ".join(describe(i, index) for i in result.candidates[1:4]),
             episode=p.episode,
         )
+    return index
 
 
-def fill_records(films: list[dict], folder: Path, titles: bool = True) -> None:
+def fill_records(films: list[dict], folder: Path, titles: bool = True, index: Index | None = None) -> None:
     """Fill title_fr, title_en, year, genres, rating and votes from the imdb_id (titles=False: without the titles)."""
-    records = load_records(folder, {film["imdb_id"] for film in films}, with_titles=titles)
+    records = load_records(folder, {film["imdb_id"] for film in films}, with_titles=titles, index=index)
     for film in films:
         record = records.get(film["imdb_id"])
         if record is None:
@@ -163,24 +164,45 @@ def main() -> None:
         if (not f["imdb_id"].strip() and not f["imdb_status"].strip())  # never processed
         or (args.retry and f["imdb_status"] == STATUS_CHECK and f["imdb_id"].strip() == f["previous_imdb_id"])  # left as the script left it
     ]
+    index = None
     if to_search:
         print(f"{len(to_search)} films to identify.")
-        print("PROGRESS phases=6", flush=True)  # read by the graphical interface
-        search_ids(to_search, args.imdb_dir, name_search=not args.no_name_search)
+        initial_plan = ["title.basics.tsv.gz", "title.akas.tsv.gz", "title.ratings.tsv.gz", "title.akas.tsv.gz"]
+        searching = {id(film) for film in to_search}
+        existing_to_fill = [
+            film for film in films
+            if id(film) not in searching and film["imdb_id"]
+            and (id(film) in changed or not (film["title_fr"] or film["title_en"] or film["year"]) or not film.get("title_aliases"))
+        ]
+        initial_plan.extend(record_scan_plan({film["imdb_id"] for film in existing_to_fill}))
+        existing_fill_ids = {id(film) for film in existing_to_fill}
+        if LATE_COLUMNS & set(new_columns) and any(
+            film["imdb_id"] and id(film) not in (searching | existing_fill_ids) for film in films
+        ):
+            initial_plan.extend(["title.basics.tsv.gz", "title.ratings.tsv.gz"])
+        print(f"PROGRESS plan={json.dumps(initial_plan)}", flush=True)
+        index = search_ids(to_search, args.imdb_dir, name_search=not args.no_name_search)
         changed |= {id(film) for film in to_search if film["imdb_id"]}
 
     # 3. Full record for every film that has an ID but no (or no longer an up-to-date) record.
     to_fill = [f for f in films if f["imdb_id"] and (id(f) in changed or not (f["title_fr"] or f["title_en"] or f["year"]) or not f.get("title_aliases"))]
-    if to_fill:
-        if not to_search:
-            print("PROGRESS phases=3", flush=True)
-        fill_records(to_fill, args.imdb_dir)
     # 4. Columns added later (genres, rating, votes): complete them without redoing the titles.
     if LATE_COLUMNS & set(new_columns):
         done = {id(f) for f in to_fill}
         late = [f for f in films if f["imdb_id"] and id(f) not in done]
-        if late:
-            fill_records(late, args.imdb_dir, titles=False)
+    else:
+        late = []
+
+    scan_plan = (
+        (["title.basics.tsv.gz", "title.akas.tsv.gz", "title.ratings.tsv.gz"] if to_search else [])
+        + record_scan_plan({f["imdb_id"] for f in to_fill}, index=index)
+        + record_scan_plan({f["imdb_id"] for f in late}, with_titles=False, index=index)
+    )
+    print(f"PROGRESS plan={json.dumps(scan_plan)}", flush=True)
+    if to_fill:
+        fill_records(to_fill, args.imdb_dir, index=index)
+    if late:
+        fill_records(late, args.imdb_dir, titles=False, index=index)
     # 5. Production companies (Wikidata). An ID changed by hand makes the old studio obsolete.
     if not args.no_studio:
         for film in films:

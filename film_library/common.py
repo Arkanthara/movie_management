@@ -296,14 +296,11 @@ def read_tsv(path: Path, progress: bool = False):
     """Iterate over an IMDb .tsv.gz file line by line (without loading it all in memory)."""
     with gzip.open(path, "rt", encoding="utf-8", newline="") as file:
         # QUOTE_NONE: IMDb titles contain quotation marks that are not CSV quoting.
-        uncompressed_size = 0
+        uncompressed_size = tsv_uncompressed_size(path) if progress else 0
         compressed_size = 0
         if progress:
             compressed_size = path.stat().st_size
-            with path.open("rb") as compressed:
-                compressed.seek(-4, 2)
-                uncompressed_size = struct.unpack("<I", compressed.read(4))[0]
-            print("PROGRESS scan=0", flush=True)
+            print(f"PROGRESS scan={path.name}:0", flush=True)
         number = 0
         for number, row in enumerate(csv.DictReader(file, delimiter="\t", quoting=csv.QUOTE_NONE), 1):
             yield row
@@ -314,9 +311,16 @@ def read_tsv(path: Path, progress: bool = False):
                 else:
                     fraction = file.buffer.fileobj.tell() / compressed_size if compressed_size else 0.0
                 fraction = min(0.99, max(0.0, fraction))
-                print(f"PROGRESS scan={fraction:.6f}", flush=True)
+                print(f"PROGRESS scan={path.name}:{fraction:.6f}", flush=True)
         if progress:
-            print("PROGRESS scan=1", flush=True)
+            print(f"PROGRESS scan={path.name}:1", flush=True)
+
+
+def tsv_uncompressed_size(path: Path) -> int:
+    """Return the uncompressed size from the standard gzip footer."""
+    with path.open("rb") as compressed:
+        compressed.seek(-4, 2)
+        return struct.unpack("<I", compressed.read(4))[0]
 
 
 def _upgrade_legacy(columns: list[str], rows: list[dict]) -> list[str]:

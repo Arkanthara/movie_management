@@ -34,7 +34,7 @@ try:
         CONFIG_NAME, ConfigError, Rules, load_choices, load_config, make_plan, save_choices, save_config, statistics,
         sync_classics,
     )
-    from common import find_duplicates, is_film_row, read_csv, status_usable, write_csv
+    from common import find_duplicates, is_film_row, read_csv, status_usable, tsv_uncompressed_size, write_csv
     from gui_dialogs import AmbiguousDialog, CategoriesDialog, GroupEditDialog, GroupsDialog, SmallSeriesDialog
     from gui_widgets import C, NeonButton, NeonCheck, ChoiceGroup, PathField, ProgressBar, TextField, blend, open_in_system, python_executable, style_ttk
     from tv_lists import SOURCES, TvList, list_path, load_lists
@@ -48,6 +48,8 @@ except ImportError as error:
 SETTINGS_FILE = SCRIPTS_FOLDER / "gui_settings.json"
 DUPLICATES_FOLDER = "_Duplicates"
 DATASETS_MAX_AGE = 30  # days: older datasets are downloaded again by the "Download" button
+ELAPSED_REFRESH_INTERVAL_MS = 1_000
+TIMER_REFRESH_INTERVAL_MS = 5_000
 TITLE_LANGUAGES = [("fr", "French"), ("en", "English"), ("de", "German"), ("es", "Spanish"), ("it", "Italian"), ("pt", "Portuguese"), ("ja", "Japanese")]
 
 STEPS = [  # (key, number, title, subtitle)
@@ -317,8 +319,20 @@ class Application:
         progress.columnconfigure(0, weight=1)
         self.l_status = tk.Label(progress, text=tr("Ready."), bg=C["bg"], fg=C["text"], font=self.f_bold, anchor="w")
         self.l_status.grid(row=0, column=0, sticky="w")
-        self.l_time = tk.Label(progress, text="", bg=C["bg"], fg=C["muted"], font=self.f_ui)
-        self.l_time.grid(row=0, column=1, sticky="e", padx=(8, 0))
+        timers = tk.Frame(progress, bg=C["bg"])
+        timers.grid(row=0, column=1, sticky="e", padx=(8, 0))
+        timer_values: list[tk.Label] = []
+        for column, label in enumerate(("Time spent", "Time remaining")):
+            timer = tk.Frame(timers, bg=C["panel"], highlightthickness=1, highlightbackground=C["line"])
+            timer.grid(row=0, column=column, padx=(0, 4) if column == 0 else 0)
+            tk.Label(timer, text=tr(label), width=14, bg=C["panel"], fg=C["muted"],
+                     font=self.f_ui, anchor="center").pack(padx=8, pady=(4, 0))
+            value = tk.Label(timer, text="--:--", width=8, bg=C["panel"], fg=C["text"],
+                             font=self.f_bold, anchor="center")
+            value.pack(padx=8, pady=(0, 4))
+            timer_values.append(value)
+        self.l_elapsed_time = timer_values[0]
+        self.l_remaining_time = timer_values[1]
         self.bar = ProgressBar(progress)
         self.bar.grid(row=1, column=0, sticky="ew", pady=(4, 0))
         self.b_stop = NeonButton(progress, "STOP", self.stop, C["red"], bg=C["bg"], font=self.f_bold)
@@ -1163,35 +1177,64 @@ class Application:
             self.l_status.config(text=line.rstrip("."), fg=C["mauve"])
 
     def track_phases(self, line: str) -> None:
-        """Map IMDb dataset scans and studio lookups onto one staged progress bar."""
+        """Map weighted IMDb dataset scans and studio lookups onto the progress bar."""
         state = self.tracker_state
-        if match := re.match(r"PROGRESS phases=(\d+)", line):
-            state["total"] = int(match[1])
-            state["phase"] = 0
-            state["fraction"] = 0.0
+        if line.startswith("PROGRESS plan="):
+            names = json.loads(line.partition("=")[2])
+            folder = Path(self.v_imdb.get())
+            state["plan"] = [
+                (name, tsv_uncompressed_size(folder / name) or (folder / name).stat().st_size)
+                for name in names
+            ]
+            state["total_work"] = sum(size for _, size in state["plan"])
             self.last_output_text = tr("Starting IMDb lookup")
-        elif re.match(r"Reading ", line):
-            state["phase"] += 1
+            self._update_imdb_progress()
+        elif line.startswith("Reading "):
             self.last_output_text = tr("Starting IMDb lookup")
-            total = max(1, state["total"])
-            self.bar.determinate(0.9 * (state["phase"] - 1) / total)
-        elif match := re.match(r"PROGRESS scan=([0-9.]+)", line):
+        elif match := re.match(r"PROGRESS scan=(\S+):([0-9.]+)", line):
             self.last_output_text = tr("Starting IMDb lookup")
-            scan_fraction = min(1.0, float(match[1]))
-            total = max(1, state["total"])
-            fraction = 0.9 * (state["phase"] - 1 + scan_fraction) / total
-            state["fraction"] = max(state.get("fraction", 0.0), fraction)
-            self.bar.determinate(state["fraction"])
+            file_name, scan_fraction = match[1], min(1.0, float(match[2]))
+            scan_index = state.get("scan_index", 0)
+            plan = state.get("plan", [])
+            if scan_index < len(plan) and plan[scan_index][0] != file_name:
+                scan_index = next((i for i in range(scan_index, len(plan)) if plan[i][0] == file_name), scan_index)
+                state["scan_index"] = scan_index
+            if scan_index < len(plan):
+                state["current_scan"] = (file_name, plan[scan_index][1])
+                state["scan_fraction"] = scan_fraction
+                if scan_fraction >= 1.0:
+                    state["work_done"] = state.get("work_done", 0) + plan[scan_index][1]
+                    state["scan_index"] = scan_index + 1
+                    state["current_scan"] = None
+                    state["scan_fraction"] = 0.0
+                self._update_imdb_progress()
         elif line.startswith("Studios:"):
             self.last_output_text = line
-            if match := re.match(r"Studios: (\d+)/(\d+)", line):
+            if match := re.match(r"Studios: (\d+) film\(s\) to ask Wikidata", line):
+                state["studio_total"] = int(match[1])
+                self.bar.determinate(0.9)
+                state["progress"] = 0.9
+            elif match := re.match(r"Studios: (\d+)/(\d+)", line):
                 fraction = 0.9 + 0.1 * int(match[1]) / max(1, int(match[2]))
+                state["progress"] = max(state.get("progress", 0.0), fraction)
+                self.bar.determinate(state["progress"])
             else:
-                fraction = 0.9
-            state["fraction"] = max(state.get("fraction", 0.0), fraction)
-            self.bar.determinate(state["fraction"])
+                self.bar.determinate(0.9)
+                state["progress"] = max(state.get("progress", 0.0), 0.9)
         elif line.startswith("Wikidata:"):
             self.last_output_text = line
+
+    def _update_imdb_progress(self) -> None:
+        state = self.tracker_state
+        total_work = state.get("total_work", 0)
+        if not total_work:
+            return
+        work_done = state.get("work_done", 0)
+        if current := state.get("current_scan"):
+            work_done += current[1] * state.get("scan_fraction", 0.0)
+        fraction = min(1.0, work_done / total_work)
+        state["progress"] = max(state.get("progress", 0.0), 0.9 * fraction)
+        self.bar.determinate(state["progress"])
 
     # ---------------------------------------------------------------- dashboard
     def refresh_stats(self) -> None:
@@ -1326,12 +1369,15 @@ class Application:
             self._write(tr("Could not start: {error}", error=error) + "\n", "err")
             return
         self.interrupted, self.running_step, self.started, self.update_rail = False, key, time.time(), rail
+        self.last_elapsed_update = self.last_timer_update = time.monotonic()
         self.last_output_at, self.last_output_text = time.monotonic(), tr("Starting…")
         self.after_success, self.is_preview = after_success, preview
-        self.tracker, self.tracker_state = tracker, {"phase": 0, "total": 6}
+        self.tracker, self.tracker_state = tracker, {"work_done": 0, "scan_index": 0, "progress": 0.0}
         self.set_status(key, "running")
         self._lock(True)
         self.l_status.config(text=tr("Starting…"), fg=C["mauve"])
+        self.l_elapsed_time.config(text=self._format_timer(0))
+        self.l_remaining_time.config(text="--:--")
         self.bar.indeterminate()
         threading.Thread(target=self._read_output, args=(self.process,), daemon=True).start()
 
@@ -1375,14 +1421,31 @@ class Application:
                 self._handle_line(value) if kind == "line" else self._finish(value)
         except queue.Empty:
             pass
-        if self.process and self.l_time.winfo_exists():
+        if self.process and self.l_elapsed_time.winfo_exists():
             elapsed = int(time.time() - self.started)
-            self.l_time.config(text=f"{elapsed // 60:02d}:{elapsed % 60:02d}")
+            now = time.monotonic()
+            if now - self.last_elapsed_update >= ELAPSED_REFRESH_INTERVAL_MS / 1000:
+                self.l_elapsed_time.config(text=self._format_timer(elapsed))
+                self.last_elapsed_update = now
+            if now - self.last_timer_update >= TIMER_REFRESH_INTERVAL_MS / 1000:
+                progress = self.tracker_state.get("progress", 0.0) if self.running_step == "imdb" else 0.0
+                if elapsed >= 10 and progress >= 0.02 and progress < 1:
+                    remaining = int(elapsed * (1 - progress) / progress)
+                    self.l_remaining_time.config(text=self._format_timer(remaining))
+                else:
+                    self.l_remaining_time.config(text="--:--")
+                self.last_timer_update = now
             silent = int(time.monotonic() - self.last_output_at)
             if silent >= 20:
                 self.l_status.config(text=tr("Still running: {activity} (no output for {seconds} s)",
                                              activity=self.last_output_text[:90], seconds=silent), fg=C["amber"])
         self.root.after(60, self._pump)
+
+    @staticmethod
+    def _format_timer(seconds: int) -> str:
+        hours, remainder = divmod(seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes:02d}:{seconds:02d}"
 
     def _handle_line(self, line: str) -> None:
         self.last_output_at, self.last_output_text = time.monotonic(), line or self.last_output_text
@@ -1402,6 +1465,8 @@ class Application:
         key = self.running_step
         self.process = None
         elapsed = int(time.time() - self.started)
+        self.l_elapsed_time.config(text=self._format_timer(elapsed))
+        self.l_remaining_time.config(text="00:00" if not self.interrupted and code == 0 else "--:--")
         duration = f"{elapsed // 60} min {elapsed % 60:02d} s" if elapsed >= 60 else f"{elapsed} s"
         if self.interrupted:
             self.set_status(key, "error")

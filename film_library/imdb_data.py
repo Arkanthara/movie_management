@@ -116,9 +116,11 @@ def download_datasets(folder: Path, max_age_days: float | None = None, force: bo
 # --------------------------------------------------------------------------
 
 class Index(NamedTuple):
-    infos: dict[str, tuple[str, int | None, str]]   # imdb_id -> (title, year, type)
+    infos: dict[str, tuple[str, int | None, str, str]]  # imdb_id -> (title, year, type, genres)
     titles: dict[str, set[str]]                      # normalized title -> {imdb_id}
     votes: dict[str, int]                            # imdb_id -> number of votes
+    ratings: dict[str, str]                          # imdb_id -> average rating
+    candidates: set[str]                             # IDs whose ratings were checked during index loading
 
 
 def format_genres(imdb_genres: str) -> str:
@@ -129,7 +131,7 @@ def format_genres(imdb_genres: str) -> str:
 def load_index(folder: Path, searched_titles: set[str]) -> Index:
     """Load what is needed to search films by title (limited to the searched titles, to save memory)."""
     useful_types = set().union(*FILM_TYPES, *SERIES_TYPES)
-    infos: dict[str, tuple[str, int | None, str]] = {}
+    infos: dict[str, tuple[str, int | None, str, str]] = {}
     titles: dict[str, set[str]] = defaultdict(set)
 
     print("Reading title.basics...")
@@ -138,7 +140,7 @@ def load_index(folder: Path, searched_titles: set[str]) -> Index:
             continue
         imdb_id = row["tconst"]
         year = int(row["startYear"]) if row["startYear"].isdigit() else None
-        infos[imdb_id] = (row["primaryTitle"], year, row["titleType"])
+        infos[imdb_id] = (row["primaryTitle"], year, row["titleType"], sys.intern(format_genres(row["genres"])))
         for title in (row["primaryTitle"], row["originalTitle"]):
             if (normalized := normalize(title)) in searched_titles:
                 titles[normalized].add(imdb_id)
@@ -150,29 +152,66 @@ def load_index(folder: Path, searched_titles: set[str]) -> Index:
 
     print("Reading title.ratings...")
     candidates = set().union(*titles.values()) if titles else set()
-    votes = {row["tconst"]: int(row["numVotes"]) for row in read_tsv(folder / "title.ratings.tsv.gz", progress=True) if row["tconst"] in candidates}
-    return Index(infos, titles, votes)
+    votes: dict[str, int] = {}
+    ratings: dict[str, str] = {}
+    for row in read_tsv(folder / "title.ratings.tsv.gz", progress=True):
+        if row["tconst"] in candidates:
+            votes[row["tconst"]] = int(row["numVotes"])
+            ratings[row["tconst"]] = row["averageRating"]
+    return Index(infos, titles, votes, ratings, candidates)
 
 
-def load_records(folder: Path, ids: set[str], with_titles: bool = True) -> dict[str, dict]:
+def record_scan_plan(ids: set[str], with_titles: bool = True, index: Index | None = None) -> list[str]:
+    """Dataset scans required by load_records, in execution order."""
+    if not ids:
+        return []
+    if index is None:
+        plan = ["title.basics.tsv.gz", "title.ratings.tsv.gz"]
+    else:
+        plan = []
+        if ids - index.infos.keys():
+            plan.append("title.basics.tsv.gz")
+        if ids - index.candidates:
+            plan.append("title.ratings.tsv.gz")
+    if with_titles:
+        plan.append("title.akas.tsv.gz")
+    return plan
+
+
+def load_records(folder: Path, ids: set[str], with_titles: bool = True, index: Index | None = None) -> dict[str, dict]:
     """{imdb_id: {primary, year, type, fr, en, genres, rating, votes}} for the requested IDs.
 
     with_titles=False skips title.akas (the longest): enough to complete genres, rating and votes.
     "fr" and "en" are None when IMDb has no title for that language.
     """
     records: dict[str, dict] = {}
-    print("Reading titles and genres (title.basics)...")
-    for row in read_tsv(folder / "title.basics.tsv.gz", progress=True):
-        if row["tconst"] in ids:
-            records[row["tconst"]] = {
-                "primary": row["primaryTitle"], "year": row["startYear"] if row["startYear"].isdigit() else "",
-                "fr": None, "en": None, "aliases": {}, "genres": format_genres(row["genres"]), "rating": "", "votes": "", "type": row["titleType"],
+    if index is not None:
+        for imdb_id in ids & index.infos.keys():
+            primary, year, title_type, genres = index.infos[imdb_id]
+            records[imdb_id] = {
+                "primary": primary, "year": str(year) if year is not None else "",
+                "fr": None, "en": None, "aliases": {}, "genres": genres,
+                "rating": index.ratings.get(imdb_id, ""), "votes": str(index.votes.get(imdb_id, "")),
+                "type": title_type,
             }
 
-    print("Reading ratings (title.ratings)...")
-    for row in read_tsv(folder / "title.ratings.tsv.gz", progress=True):
-        if row["tconst"] in records:
-            records[row["tconst"]].update(rating=row["averageRating"], votes=row["numVotes"])
+    missing_basics = ids - records.keys()
+    if missing_basics:
+        print("Reading titles and genres (title.basics)...")
+        for row in read_tsv(folder / "title.basics.tsv.gz", progress=True):
+            if row["tconst"] in missing_basics:
+                records[row["tconst"]] = {
+                    "primary": row["primaryTitle"], "year": row["startYear"] if row["startYear"].isdigit() else "",
+                    "fr": None, "en": None, "aliases": {}, "genres": format_genres(row["genres"]),
+                    "rating": "", "votes": "", "type": row["titleType"],
+                }
+
+    ratings_to_scan = ids if index is None else ids - index.candidates
+    if ratings_to_scan:
+        print("Reading ratings (title.ratings)...")
+        for row in read_tsv(folder / "title.ratings.tsv.gz", progress=True):
+            if row["tconst"] in records and row["tconst"] in ratings_to_scan:
+                records[row["tconst"]].update(rating=row["averageRating"], votes=row["numVotes"])
 
     if with_titles:
         print("Reading alternative titles (title.akas)...")
@@ -297,7 +336,7 @@ def search_in_name(sequences: list[str], years: tuple[int, ...], index: Index, t
 
 
 def describe(imdb_id: str, index: Index) -> str:
-    title, year, _ = index.infos[imdb_id]
+    title, year, _, _ = index.infos[imdb_id]
     return f"{imdb_id} ({title}, {year or '?'})"
 
 
