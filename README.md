@@ -201,6 +201,17 @@ The standalone app does not need Python. **FFmpeg must still be installed** and 
 
 For source use, enter `film_library` and run `python gui.py` (or double-click `Launch_GUI.bat` on Windows). The executable is built from the same source and retains the project license included with the release.
 
+### Build an executable locally
+
+Install Python 3.10 or newer and PyInstaller on the build computer. Build from the repository root so PyInstaller can find `FilmLibrary.spec`:
+
+```bash
+python -m pip install pyinstaller
+python -m PyInstaller --noconfirm --clean FilmLibrary.spec
+```
+
+The executable is written to `dist/`: `FilmLibrary.exe` on Windows or `FilmLibrary` on Linux. On Linux, run `chmod +x dist/FilmLibrary` if the executable bit is missing. Build on each target operating system; PyInstaller does not cross-compile Windows and Linux executables. The app still needs FFmpeg/`ffprobe` at runtime.
+
 ## Contributing and development
 
 The code targets Python 3.10+ and uses only the standard library at runtime. Tests use Python's built-in `unittest` runner:
