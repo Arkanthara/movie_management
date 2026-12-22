@@ -15,10 +15,6 @@ from typing import NamedTuple
 
 from common import normalize
 
-# Title search inside the file name (fallback when the strict search fails).
-MAX_NAME_WORDS = 20       # only the first 20 words of the name are examined (the title is usually first)
-MAX_TITLE_WORDS = 8       # maximum length of a searched title, in words
-MIN_SINGLE_WORD_LETTERS = 4   # a one-word title needs 4+ letters ("Inception" yes, "It" no)
 # Words that alone do not make a title (vocabulary of replay / YouTube sites).
 NOISE_WORDS = {
     "film", "complet", "francais", "en", "hd", "full", "movie", "tf1", "replay", "romance",
@@ -116,24 +112,3 @@ def parse_filename(file_name: str) -> ParsedName:
         pieces = [p.strip(DECORATIVE_CHARS) for p in RE_TITLE_SEPARATOR.split(main)]
         titles = [main] + (pieces[:2] if len(pieces) > 1 else [])
     return ParsedName([t for t in titles if t], (year,) if year else (), episode)
-
-
-def name_ngrams(file_name: str) -> list[str]:
-    """All word sequences of the file name, longest first.
-
-    "Inception_blabla_h34..lkjf.mp4" -> ["inception blabla h34 lkjf", ..., "inception", ...]
-    For equal length, the sequence closest to the start comes first. A one-word title is only accepted
-    at the start of the name (otherwise "love" or "home" in the middle of a name would match anything).
-    """
-    words = normalize(Path(file_name).stem).split()[:MAX_NAME_WORDS]
-    sequences = []
-    for start in range(len(words)):
-        for length in range(1, min(MAX_TITLE_WORDS, len(words) - start) + 1):
-            sequence = words[start:start + length]
-            if all(word in NOISE_WORDS for word in sequence):
-                continue
-            if length == 1 and (start > 0 or len(sequence[0]) < MIN_SINGLE_WORD_LETTERS):
-                continue
-            sequences.append((length, start, " ".join(sequence)))
-    sequences.sort(key=lambda s: (-s[0], s[1]))
-    return [text for _, _, text in sequences]

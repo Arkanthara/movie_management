@@ -48,11 +48,7 @@ FRENCH = {
     "Links each film to its IMDb ID, French and English titles, year, genres, rating and studio. Doubtful cases are marked \"to check\": open the CSV, fix imdb_id (or write \"ok\" in imdb_status), save, close Excel, then run this step again. Reading title.akas takes several minutes: that is normal.":
         "Associe chaque film à son IMDb ID, ses titres français et anglais, son année, ses genres, sa note et son studio. Les cas douteux sont marqués « to check » : ouvrez le CSV, corrigez imdb_id (ou écrivez « ok » dans imdb_status), enregistrez, fermez Excel puis relancez cette étape. La lecture de title.akas prend plusieurs minutes : c'est normal.",
     "IMDb datasets:": "Datasets IMDb :", "DOWNLOAD / UPDATE": "TÉLÉCHARGER / METTRE À JOUR",
-    "Fallback search: look for the title inside the file name": "Recherche de secours : chercher le titre à l'intérieur du nom de fichier",
-    "Unticked = faster. Ticked, the films not found by the strict search are tested with every word sequence of their name. Proposals always stay \"to check\".":
-        "Décochée = plus rapide. Cochée, les films introuvables en recherche stricte sont testés avec toutes les suites de mots de leur nom. Les propositions restent toujours « to check ».",
     "Search again the films \"to check\" that I did not touch": "Retenter les films « to check » que je n'ai pas touchés",
-    "Use it after fixing a file name or changing the fallback search.": "À utiliser après avoir corrigé un nom de fichier ou changé la recherche de secours.",
     "Look up the production company (Wikidata, needs Internet)": "Chercher le studio de production (Wikidata, nécessite Internet)",
     "Asked once per film then kept in studios_cache.json. To enter one by hand: local_studios.csv (imdb_id;studio).":
         "Demandé une seule fois par film puis gardé dans studios_cache.json. Pour en saisir un à la main : local_studios.csv (imdb_id;studio).",

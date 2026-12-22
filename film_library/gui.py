@@ -103,7 +103,6 @@ class Application:
         self.title_language_codes = [code for code, _ in TITLE_LANGUAGES if code in saved_languages]
         self.v_rename_year = tk.BooleanVar(value=settings.get("rename_year", True))
         self.v_destination = tk.StringVar(value=settings.get("destination", ""))
-        self.v_name_search = tk.BooleanVar(value=settings.get("name_search", False))
         self.v_retry = tk.BooleanVar(value=settings.get("retry", False))
         self.v_studio = tk.BooleanVar(value=settings.get("studio", True))
         self.v_keep_names = tk.BooleanVar(value=settings.get("keep_names", False))
@@ -164,7 +163,7 @@ class Application:
         data = {
             "language": get_language(), "library": self.v_library.get(), "csv": self.v_csv.get(), "imdb": self.v_imdb.get(),
             "classification_source": self.v_classification_source.get(),
-            "destination": self.v_destination.get(), "name_search": self.v_name_search.get(), "retry": self.v_retry.get(),
+            "destination": self.v_destination.get(), "retry": self.v_retry.get(),
             "title_languages": self.title_language_codes, "rename_year": self.v_rename_year.get(),
             "studio": self.v_studio.get(), "keep_names": self.v_keep_names.get(), "remove_empty": self.v_remove_empty.get(),
             "small_series_limit": self.small_series_limit,
@@ -422,9 +421,7 @@ class Application:
         button = NeonButton(line, tr("DOWNLOAD / UPDATE"), self.act_download_datasets, C["green"], font=self.f_bold)
         button.pack(side="left")
         self.action_buttons.append(button)
-        self._check(frame, "Fallback search: look for the title inside the file name", self.v_name_search,
-                    "Unticked = faster. Ticked, the films not found by the strict search are tested with every word sequence of their name. Proposals always stay \"to check\".")
-        self._check(frame, "Search again the films \"to check\" that I did not touch", self.v_retry, "Use it after fixing a file name or changing the fallback search.")
+        self._check(frame, "Search again the films \"to check\" that I did not touch", self.v_retry, "Use it after fixing a file name.")
         self._check(frame, "Look up the production company (Wikidata, needs Internet)", self.v_studio,
                     "Asked once per film then kept in studios_cache.json. To enter one by hand: local_studios.csv (imdb_id;studio).")
         self._button_row(frame, [("RUN THE SEARCH", C["mauve"], self.act_imdb), ("OPEN THE CSV (manual check)", C["pink"], self.act_open_csv)])
@@ -975,8 +972,6 @@ class Application:
         arguments: list = [csv, "--imdb-dir", folder]
         if self.v_retry.get():
             arguments.append("--retry")
-        if not self.v_name_search.get():
-            arguments.append("--no-name-search")
         if not self.v_studio.get():
             arguments.append("--no-studio")
         self.run("imdb", "find_imdb_ids.py", arguments, tracker=self.track_phases, after_success=self.refresh_stats)

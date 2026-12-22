@@ -325,16 +325,6 @@ def search_film(titles: list[str], years: tuple[int, ...], index: Index, tiers: 
     return results[0]
 
 
-def search_in_name(sequences: list[str], years: tuple[int, ...], index: Index, tiers: list[set[str]]) -> Result:
-    """Fallback: try every word sequence of a file name, longest first (always "not sure")."""
-    for sequence in sequences:
-        result = search_title(sequence, years, index, tiers)
-        if result.imdb_id:
-            note = f'title "{sequence}" found inside the file name (the rest of the name is ignored)'
-            return Result(result.imdb_id, False, note + (f"; {result.reason}" if result.reason else ""), result.candidates)
-    return NOTHING
-
-
 def describe(imdb_id: str, index: Index) -> str:
     title, year, _, _ = index.infos[imdb_id]
     return f"{imdb_id} ({title}, {year or '?'})"

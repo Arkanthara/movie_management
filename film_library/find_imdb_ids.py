@@ -21,10 +21,9 @@ not in them: it is asked to Wikidata (Internet required, once per film, answers 
 studios_cache.json). To enter or fix it by hand: local_studios.csv (imdb_id;studio), which has priority.
 --no-studio disables that search.
 
-The script ignores the "noise" of file names (see filename_parser.py) and, if the strict search fails,
-tests every word sequence of the name (fallback search, can be disabled with --no-name-search; its
-proposals are always "to check"). A TV episode receives the ID of the SERIES ("to check") and its number
-is kept in the episode column.
+The script ignores the "noise" of file names (see filename_parser.py) and searches using the parsed
+title(s) only. A TV episode receives the ID of the SERIES ("to check") and its number is kept in the
+episode column.
 
 Required datasets: title.basics, title.akas, title.ratings (see download_imdb.py).
 
@@ -38,8 +37,8 @@ import sys
 from pathlib import Path
 
 from common import STATUS_AUTO, STATUS_CHECK, STATUS_VERIFIED, add_columns, extract_imdb_id, is_film_row, normalize, read_csv, write_csv
-from filename_parser import name_ngrams, parse_filename
-from imdb_data import FILM_TYPES, SERIES_TYPES, Index, datasets_state, describe, load_index, load_records, record_scan_plan, search_film, search_in_name
+from filename_parser import parse_filename
+from imdb_data import FILM_TYPES, SERIES_TYPES, Index, datasets_state, describe, load_index, load_records, record_scan_plan, search_film
 from studios import CACHE_NAME, LOCAL_NAME, find_studios
 
 # What can be written in imdb_status to confirm a proposal (compared without accents or case).
@@ -73,18 +72,15 @@ def apply_manual_edits(film: dict) -> bool:
     return False
 
 
-def search_ids(films: list[dict], folder: Path, name_search: bool) -> Index:
+def search_ids(films: list[dict], folder: Path) -> Index:
     """Search the IMDb IDs and return the index for reusing its metadata."""
     parsed = [parse_filename(film["name"]) for film in films]
-    sequences = [name_ngrams(film["name"]) if (name_search and not p.episode) else [] for film, p in zip(films, parsed)]
-    searched = {normalize(t) for p in parsed for t in p.titles} | {s for seq in sequences for s in seq}
+    searched = {normalize(title) for p in parsed for title in p.titles}
     index = load_index(folder, searched)
 
-    for film, p, sequence in zip(films, parsed, sequences):
+    for film, p in zip(films, parsed):
         tiers = SERIES_TYPES if p.episode else FILM_TYPES
         result = search_film(p.titles, p.years, index, tiers)
-        if not result.imdb_id and sequence:  # fallback: is the title buried in the name?
-            result = search_in_name(sequence, p.years, index, tiers)
         sure, reason = result.sure, result.reason
         if p.episode:  # the ID of a series does not designate an episode: always to confirm
             sure = False
@@ -132,7 +128,6 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("inventory", type=Path, help="Inventory created by build_inventory.py (modified in place)")
     parser.add_argument("--imdb-dir", type=Path, default=Path("."), help="Folder of the title.*.tsv.gz files (default: current folder)")
     parser.add_argument("--retry", action="store_true", help='Search again the films left "to check" that you did not touch')
-    parser.add_argument("--no-name-search", action="store_true", help="Disable the fallback search inside the file name (faster)")
     parser.add_argument("--no-studio", action="store_true", help="Do not look up the production company (no Internet access)")
     parser.add_argument("--redo-studios", action="store_true", help="Ask Wikidata again for the films for which no studio had been found")
     parser.add_argument("--refresh-studios", action="store_true", help="Ask Wikidata again for every film (to get the TV networks added in a later version)")
@@ -181,7 +176,7 @@ def main() -> None:
         ):
             initial_plan.extend(["title.basics.tsv.gz", "title.ratings.tsv.gz"])
         print(f"PROGRESS plan={json.dumps(initial_plan)}", flush=True)
-        index = search_ids(to_search, args.imdb_dir, name_search=not args.no_name_search)
+        index = search_ids(to_search, args.imdb_dir)
         changed |= {id(film) for film in to_search if film["imdb_id"]}
 
     # 3. Full record for every film that has an ID but no (or no longer an up-to-date) record.
