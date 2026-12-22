@@ -5,3 +5,5 @@ imdb/
 *.html
 *.zip
 *.gz
+build/
+dist/

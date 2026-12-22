@@ -14,6 +14,7 @@ classification.json next to the inventory CSV (see classification.py).
 """
 
 import json
+import importlib
 import os
 import queue
 import re
@@ -28,6 +29,16 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
 SCRIPTS_FOLDER = Path(__file__).resolve().parent
+FROZEN = bool(getattr(sys, "frozen", False))
+if sys.platform == "win32":
+    APP_DATA_FOLDER = Path(os.environ.get("APPDATA", Path.home() / ".config")) / "FilmLibrary"
+else:
+    APP_DATA_FOLDER = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "film-library"
+APP_DATA_FOLDER.mkdir(parents=True, exist_ok=True)
+TOOL_NAMES = {
+    "build_inventory", "find_imdb_ids", "rename_films", "manage_duplicates", "classify",
+    "undo_history", "download_imdb", "tv_lists", "tv_lookup",
+}
 sys.path.insert(0, str(SCRIPTS_FOLDER))
 try:
     from classification import (
@@ -45,7 +56,7 @@ except ImportError as error:
     print(f"Error: program file not found ({error}). Keep all the scripts in the same folder.")
     raise SystemExit(1)
 
-SETTINGS_FILE = SCRIPTS_FOLDER / "gui_settings.json"
+SETTINGS_FILE = APP_DATA_FOLDER / "gui_settings.json" if FROZEN else SCRIPTS_FOLDER / "gui_settings.json"
 DUPLICATES_FOLDER = "_Duplicates"
 DATASETS_MAX_AGE = 30  # days: older datasets are downloaded again by the "Download" button
 ELAPSED_REFRESH_INTERVAL_MS = 1_000
@@ -96,8 +107,9 @@ class Application:
         set_language(settings.get("language", "en"))
         self.v_language = tk.StringVar(value=get_language())
         self.v_library = tk.StringVar(value=settings.get("library", ""))
-        self.v_csv = tk.StringVar(value=settings.get("csv", str(SCRIPTS_FOLDER / "films.csv")))
-        self.v_imdb = tk.StringVar(value=settings.get("imdb", str(SCRIPTS_FOLDER / "imdb")))
+        default_data_folder = APP_DATA_FOLDER if FROZEN else SCRIPTS_FOLDER
+        self.v_csv = tk.StringVar(value=settings.get("csv", str(default_data_folder / "films.csv")))
+        self.v_imdb = tk.StringVar(value=settings.get("imdb", str(default_data_folder / "imdb")))
         self.v_classification_source = tk.StringVar(value=settings.get("classification_source", ""))
         saved_languages = settings.get("title_languages", ["fr", "en"])
         self.title_language_codes = [code for code, _ in TITLE_LANGUAGES if code in saved_languages]
@@ -1351,7 +1363,10 @@ class Application:
         """Run a script in the background. rail=False: the progress is not shown on the step of the left column."""
         if self.process:
             return
-        command = [python_executable(), "-u", str(SCRIPTS_FOLDER / script), *map(str, arguments)]
+        if FROZEN:
+            command = [sys.executable, "--film-library-tool", Path(script).stem, *map(str, arguments)]
+        else:
+            command = [python_executable(), "-u", str(SCRIPTS_FOLDER / script), *map(str, arguments)]
         csv_parent = Path(self.v_csv.get()).parent if self.v_csv.get().strip() else SCRIPTS_FOLDER
         cwd = cwd or (csv_parent if csv_parent.is_dir() else SCRIPTS_FOLDER)
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
@@ -1496,6 +1511,19 @@ def urllib_host(url: str) -> str:
 
 
 def main() -> None:
+    if len(sys.argv) > 2 and sys.argv[1] == "--film-library-tool":
+        # PyInstaller's windowed bootloader has no console streams. The child process still
+        # receives stdout/stderr pipes from the GUI, so reconnect those descriptors here.
+        if sys.stdout is None:
+            sys.stdout = os.fdopen(1, "w", encoding="utf-8", buffering=1, closefd=False)
+        if sys.stderr is None:
+            sys.stderr = os.fdopen(2, "w", encoding="utf-8", buffering=1, closefd=False)
+        tool = sys.argv[2]
+        if tool not in TOOL_NAMES:
+            raise SystemExit(f"Unknown tool: {tool}")
+        sys.argv = [f"{tool}.py", *sys.argv[3:]]
+        importlib.import_module(tool).main()
+        return
     root = tk.Tk()
     Application(root)
     root.mainloop()
