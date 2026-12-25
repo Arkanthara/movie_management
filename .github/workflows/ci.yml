@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Michel Jean Joseph Donnet
+# SPDX-License-Identifier: MIT
 name: Test and build
 
 on:
@@ -11,52 +13,70 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
+      - run: python -m pip install "ruff==0.17.*"
+      - run: ruff check .
+      - run: ruff format --check .
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.14"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run test suite (with a virtual display for the interface)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python -m unittest -v
       - name: Run test suite
-        run: python -m unittest discover -s tests -v
-      - name: Compile application
-        run: python -m compileall -q film_library tests
+        if: runner.os == 'Windows'
+        run: python -m unittest -v
 
   build:
-    needs: test
+    needs: [lint, test]
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
+            binary: FilmLibrary.exe
             asset: FilmLibrary-windows-x64.exe
           - os: ubuntu-latest
+            binary: FilmLibrary
             asset: FilmLibrary-linux-x64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
-      - name: Install build tool
-        run: python -m pip install --upgrade pyinstaller
-      - name: Build standalone GUI
-        run: python -m PyInstaller --noconfirm --clean FilmLibrary.spec
-      - name: Package release files (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
+          python-version: "3.13"
+      - run: python -m pip install "pyinstaller==6.22.*"
+      - name: Build standalone application
+        run: python -m PyInstaller --noconfirm --clean packaging/FilmLibrary.spec
+      - name: Smoke test the executable
+        shell: bash
         run: |
-          New-Item -ItemType Directory -Force -Path release | Out-Null
-          Copy-Item dist/FilmLibrary.exe release/${{ matrix.asset }}
-          Copy-Item LICENSE, README.md release/
-      - name: Package release files (Linux)
-        if: runner.os == 'Linux'
+          printf 'name;full_path\nnotes.txt;/notes.txt\n' > smoke.csv
+          ./dist/${{ matrix.binary }} inventory --clean -o smoke.csv
+          ! grep -q notes.txt smoke.csv
+      - name: Package release files
+        shell: bash
         run: |
-          mkdir -p release
-          cp dist/FilmLibrary "release/${{ matrix.asset }}"
-          cp LICENSE README.md release/
-      - uses: actions/upload-artifact@v4
+          mkdir release
+          cp "dist/${{ matrix.binary }}" "release/${{ matrix.asset }}"
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md release/
+      - uses: actions/upload-artifact@v7
         with:
           name: film-library-${{ runner.os }}
           path: release/*
@@ -69,7 +89,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: film-library-*
           path: release
@@ -77,5 +97,4 @@ jobs:
       - name: Publish tagged release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "${GITHUB_REF_NAME}" release/* --verify-tag --generate-notes
+        run: gh release create "${GITHUB_REF_NAME}" release/* --repo "${GITHUB_REPOSITORY}" --verify-tag --generate-notes

@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Michel Jean Joseph Donnet
+# SPDX-License-Identifier: MIT
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
