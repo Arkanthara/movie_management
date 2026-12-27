@@ -1,0 +1,14 @@
+# Python and builds
+__pycache__/
+*.egg-info/
+.ruff_cache/
+build/
+dist/
+release/
+# Personal data: inventories, settings, caches and downloads
+*.csv
+*.json
+*.html
+*.gz
+*.zip
+imdb/

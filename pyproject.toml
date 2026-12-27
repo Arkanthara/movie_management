@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "film-library"
+dynamic = ["version"]
+description = "Inventory, identify, rename, de-duplicate and organize a collection of film files."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "Michel Jean Joseph Donnet" }]
+keywords = ["movies", "library", "imdb", "rename", "organizer", "tkinter"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Environment :: X11 Applications",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Video",
+]
+dependencies = []  # standard library only; FFmpeg (ffprobe) is needed at run time
+
+[project.urls]
+Repository = "https://github.com/Arkanthara/movie_management"
+Issues = "https://github.com/Arkanthara/movie_management/issues"
+
+[project.scripts]
+film-library = "film_library.__main__:main"
+
+[project.gui-scripts]
+film-library-gui = "film_library.gui.app:run"
+
+[tool.setuptools.dynamic]
+version = { attr = "film_library.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["film_library*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+# typographic characters are intentional; the other ones do not help readability here
+ignore = ["RUF001", "RUF002", "RUF003", "RUF012", "SIM105", "B905"]
+
+[tool.ruff.lint.per-file-ignores]
+"film_library/gui/french.py" = ["E501"]  # one line per translation
