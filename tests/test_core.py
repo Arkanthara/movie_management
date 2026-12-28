@@ -52,6 +52,17 @@ class FilenameParserTests(unittest.TestCase):
         parsed = parse_filename("Coeur vole (Steal Your Heart) - S01 E04 - Le choix _ TF1+.mp4")
         self.assertEqual((parsed.titles, parsed.episode), (["Coeur vole", "Steal Your Heart"], "S01E04"))
 
+    def test_extracts_all_titles_from_application_renamed_file(self):
+        parsed = parse_filename("Le Parrain - The Godfather - Der Pate (1972) [fr+en+de].mkv")
+        self.assertEqual((parsed.titles, parsed.years), (
+            ["Le Parrain - The Godfather - Der Pate", "Le Parrain", "The Godfather", "Der Pate"],
+            (1972,),
+        ))
+
+    def test_ignores_third_title_segment_without_application_language_tag(self):
+        parsed = parse_filename("French title - English title - TV program (2015).mkv")
+        self.assertEqual(parsed.titles, ["French title - English title - TV program", "French title", "English title"])
+
     def test_year_only_title_is_not_removed(self):
         parsed = parse_filename("1917.mkv")
         self.assertEqual((parsed.titles, parsed.years), (["1917"], ()))
@@ -108,6 +119,18 @@ class ImdbSearchTests(unittest.TestCase):
         )
         result = search_film(["Example"], (2010,), index, FILM_TYPES)
         self.assertEqual((result.imdb_id, result.sure), ("tt1000002", True))
+
+    def test_search_uses_later_language_title_from_application_renamed_file(self):
+        parsed = parse_filename("Titre français - English title - Deutscher Titel (2015) [fr].mkv")
+        index = Index(
+            infos={"tt1000003": ("Original title", 2015, "movie", "")},
+            titles={"deutscher titel": {"tt1000003"}},
+            votes={"tt1000003": 500},
+            ratings={},
+            candidates=set(),
+        )
+        result = search_film(parsed.titles, parsed.years, index, FILM_TYPES)
+        self.assertEqual((result.imdb_id, result.sure), ("tt1000003", True))
 
 
 class ClassificationTests(TempFolderTest):
