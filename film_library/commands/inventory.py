@@ -26,16 +26,32 @@ COLUMNS = [
 ]  # fmt: skip
 
 
-def read_languages(file: Path, stream_type: str) -> list[str]:
-    """Language codes of the audio ("a") or subtitle ("s") tracks; "und" for a track without a tag."""
-    command = ["ffprobe", "-v", "error", "-select_streams", stream_type, "-show_entries", "stream_tags=language"]
+def read_languages(file: Path) -> tuple[list[str], list[str]]:
+    """Language codes of the audio and subtitle tracks; "und" for a track without a tag."""
+    command = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_type:stream_tags=language",
+        "-of",
+        "json",
+        str(file),
+    ]
+    options = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
     try:
-        result = subprocess.run([*command, "-of", "json", str(file)], capture_output=True, text=True, check=True)
+        result = subprocess.run(command, capture_output=True, text=True, check=True, **options)
         streams = json.loads(result.stdout).get("streams", [])
     except (subprocess.CalledProcessError, json.JSONDecodeError) as error:
         print(f"Warning: cannot read {file} ({error})", file=sys.stderr)
-        return []
-    return [stream.get("tags", {}).get("language", "und").lower() for stream in streams]
+        return [], []
+
+    languages = {"audio": [], "subtitle": []}
+    for stream in streams:
+        if stream_type := stream.get("codec_type"):
+            if stream_type in languages:
+                languages[stream_type].append((stream.get("tags") or {}).get("language", "und").lower())
+    return languages["audio"], languages["subtitle"]
 
 
 def classify_languages(codes: list[str]) -> tuple[str, str]:
@@ -51,8 +67,9 @@ def size_mb(size_in_bytes: int) -> float:
 
 
 def build_row(path: Path) -> dict:
-    audio, other_audio = classify_languages(read_languages(path, "a"))
-    subtitles, other_subtitles = classify_languages(read_languages(path, "s"))
+    audio_codes, subtitle_codes = read_languages(path)
+    audio, other_audio = classify_languages(audio_codes)
+    subtitles, other_subtitles = classify_languages(subtitle_codes)
     values = [
         path.name,
         str(path.parent),
