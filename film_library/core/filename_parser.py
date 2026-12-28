@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from film_library.core.naming import normalize
+from film_library.core.naming import KNOWN_LANGUAGES, normalize
 
 # Words that alone do not make a title (vocabulary of replay / YouTube sites).
 NOISE_WORDS = {
@@ -93,6 +93,12 @@ RE_TITLE_SEPARATOR = re.compile(r"\s+-\s+")  # " - " between two titles
 RE_TRAILING_PARENTHESES = re.compile(
     r"^(?P<main>.+?)\s*\((?P<alt>[^()]*[^\W\d_][^()]*)\)\s*$"
 )  # "Main title (Alternative title)"
+_LANGUAGE_CODES = "|".join(re.escape(details[0]) for details in KNOWN_LANGUAGES.values())
+RE_APP_LANGUAGE_TAG = re.compile(
+    rf"\[(?:{_LANGUAGE_CODES})(?:\+(?:{_LANGUAGE_CODES}))*\]"
+    rf"|\[SUB\s+(?:{_LANGUAGE_CODES})(?:\+(?:{_LANGUAGE_CODES}))*\]",
+    re.IGNORECASE,
+)
 DECORATIVE_CHARS = " ()[]-"
 
 
@@ -137,6 +143,7 @@ def parse_filename(file_name: str) -> ParsedName:
     text = (
         RE_SITE_SEPARATOR.split(stem, maxsplit=1)[0].strip() or stem
     )  # everything after " _ ", " # ", " | " is site noise
+    app_language_tags = bool(RE_APP_LANGUAGE_TAG.search(text))
     text = re.sub(r"[._]", " ", text)
 
     episode = ""  # TV episode: the searched title is the one before the episode number
@@ -166,5 +173,7 @@ def parse_filename(file_name: str) -> ParsedName:
     else:
         main = main.strip(DECORATIVE_CHARS)
         pieces = [p.strip(DECORATIVE_CHARS) for p in RE_TITLE_SEPARATOR.split(main)]
-        titles = [main] + (pieces[:2] if len(pieces) > 1 else [])
+        titles = [main]
+        if len(pieces) > 1:
+            titles.extend(pieces if app_language_tags else pieces[:2])
     return ParsedName([t for t in titles if t], (year,) if year else (), episode)

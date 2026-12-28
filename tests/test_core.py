@@ -4,9 +4,10 @@
 
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from film_library.commands.inventory import classify_languages, list_films
+from film_library.commands.inventory import build_row, classify_languages, list_films
 from film_library.commands.undo import read_operations
 from film_library.core.filename_parser import parse_filename
 from film_library.core.imdb import FILM_TYPES, Index, search_film
@@ -52,6 +53,17 @@ class FilenameParserTests(unittest.TestCase):
         parsed = parse_filename("Coeur vole (Steal Your Heart) - S01 E04 - Le choix _ TF1+.mp4")
         self.assertEqual((parsed.titles, parsed.episode), (["Coeur vole", "Steal Your Heart"], "S01E04"))
 
+    def test_extracts_all_titles_from_application_renamed_file(self):
+        parsed = parse_filename("Le Parrain - The Godfather - Der Pate (1972) [fr+en+de].mkv")
+        self.assertEqual((parsed.titles, parsed.years), (
+            ["Le Parrain - The Godfather - Der Pate", "Le Parrain", "The Godfather", "Der Pate"],
+            (1972,),
+        ))
+
+    def test_ignores_third_title_segment_without_application_language_tag(self):
+        parsed = parse_filename("French title - English title - TV program (2015).mkv")
+        self.assertEqual(parsed.titles, ["French title - English title - TV program", "French title", "English title"])
+
     def test_year_only_title_is_not_removed(self):
         parsed = parse_filename("1917.mkv")
         self.assertEqual((parsed.titles, parsed.years), (["1917"], ()))
@@ -81,6 +93,28 @@ class InventoryTests(TempFolderTest):
     def test_language_codes_are_grouped_and_unknowns_retained(self):
         self.assertEqual(classify_languages(["eng", "fra", "und", "jpn"]), ("French, English", "jpn, undetermined"))
 
+    def test_inventory_probes_audio_and_subtitles_once_without_windows_console(self):
+        source = self.folder / "film.mkv"
+        source.touch()
+        output = (
+            '{"streams": ['
+            '{"codec_type": "audio", "tags": {"language": "fra"}},'
+            '{"codec_type": "subtitle", "tags": {"language": "eng"}}]}'
+        )
+        with (
+            patch("film_library.commands.inventory.sys.platform", "win32"),
+            patch("film_library.commands.inventory.subprocess.CREATE_NO_WINDOW", 0x08000000, create=True),
+            patch(
+                "film_library.commands.inventory.subprocess.run",
+                return_value=CompletedProcess([], 0, stdout=output, stderr=""),
+            ) as run,
+        ):
+            row = build_row(source)
+
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["creationflags"], 0x08000000)
+        self.assertEqual((row["audio_languages"], row["subtitles"]), ("French", "English"))
+
     def test_video_scan_skips_recycle_bins_and_non_video_files(self):
         for name in ("a.mkv", "notes.txt", "$RECYCLE.BIN/deleted.mp4"):
             (self.folder / name).parent.mkdir(exist_ok=True)
@@ -108,6 +142,18 @@ class ImdbSearchTests(unittest.TestCase):
         )
         result = search_film(["Example"], (2010,), index, FILM_TYPES)
         self.assertEqual((result.imdb_id, result.sure), ("tt1000002", True))
+
+    def test_search_uses_later_language_title_from_application_renamed_file(self):
+        parsed = parse_filename("Titre français - English title - Deutscher Titel (2015) [fr].mkv")
+        index = Index(
+            infos={"tt1000003": ("Original title", 2015, "movie", "")},
+            titles={"deutscher titel": {"tt1000003"}},
+            votes={"tt1000003": 500},
+            ratings={},
+            candidates=set(),
+        )
+        result = search_film(parsed.titles, parsed.years, index, FILM_TYPES)
+        self.assertEqual((result.imdb_id, result.sure), ("tt1000003", True))
 
 
 class ClassificationTests(TempFolderTest):
