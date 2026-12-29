@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from film_library.commands import COMMANDS
+from film_library.core.inventory import read_csv, write_csv
 from tests.helpers import TempFolderTest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,12 +54,15 @@ class WorkflowTests(TempFolderTest):
 
     def test_rename_previews_then_applies_and_can_be_undone(self):
         before = self.files()
+        columns, rows = read_csv(self.inventory)
+        next(row for row in rows if row["name"] == "inception.mkv")["subtitles"] = "English"
+        write_csv(self.inventory, columns, rows)
         arguments = ["rename", self.inventory, "--history", self.folder / "rename_history_1.csv"]
-        self.assertIn("Preview only", self.command(*arguments))
+        self.assertIn("Inception (2010) [fr] [SUB en].mkv", self.command(*arguments))
         self.assertEqual(self.files(), before)
 
         self.command(*arguments, "--apply")
-        self.assertIn("Inception (2010) [fr].mkv", self.files())
+        self.assertIn("Inception (2010) [fr] [SUB en].mkv", self.files())
 
         undo = self.folder / "undo_history_1.csv"
         self.command("undo", arguments[-1], "--inventory", self.inventory, "--output", undo, "--apply")

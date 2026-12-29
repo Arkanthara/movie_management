@@ -55,10 +55,13 @@ class FilenameParserTests(unittest.TestCase):
 
     def test_extracts_all_titles_from_application_renamed_file(self):
         parsed = parse_filename("Le Parrain - The Godfather - Der Pate (1972) [fr+en+de].mkv")
-        self.assertEqual((parsed.titles, parsed.years), (
-            ["Le Parrain - The Godfather - Der Pate", "Le Parrain", "The Godfather", "Der Pate"],
-            (1972,),
-        ))
+        self.assertEqual(
+            (parsed.titles, parsed.years),
+            (
+                ["Le Parrain - The Godfather - Der Pate", "Le Parrain", "The Godfather", "Der Pate"],
+                (1972,),
+            ),
+        )
 
     def test_ignores_third_title_segment_without_application_language_tag(self):
         parsed = parse_filename("French title - English title - TV program (2015).mkv")

@@ -48,9 +48,8 @@ def read_languages(file: Path) -> tuple[list[str], list[str]]:
 
     languages = {"audio": [], "subtitle": []}
     for stream in streams:
-        if stream_type := stream.get("codec_type"):
-            if stream_type in languages:
-                languages[stream_type].append((stream.get("tags") or {}).get("language", "und").lower())
+        if (stream_type := stream.get("codec_type")) and stream_type in languages:
+            languages[stream_type].append((stream.get("tags") or {}).get("language", "und").lower())
     return languages["audio"], languages["subtitle"]
 
 
